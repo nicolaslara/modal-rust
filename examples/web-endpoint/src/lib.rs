@@ -48,8 +48,6 @@ use serde::{Deserialize, Serialize};
 // byte-identical to the ```rust endpoint blocks in this crate's README.md AND the root
 // README's web-endpoints section (see tests/readme_drift.rs).
 // endpoint:begin
-/// The summary a POST returns — the response body, as JSON. Every field is computed
-/// by the frequency model in `extractive.rs`, not fixed.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Summary {
     /// The selected sentences, joined in their original order.
@@ -62,11 +60,7 @@ pub struct Summary {
     pub words_total: usize,
 }
 
-/// Boil `text` down to its `max_sentences` most representative sentences. A normal
-/// handler — IDENTICAL to a `#[function]` — but `#[endpoint]` ALSO exposes it over
-/// HTTP on deploy: POST `{"text":"..","max_sentences":2}` (the auto-IO input JSON)
-/// to the deployed URL and the response body is the [`Summary`] JSON. The typed call
-/// surface keeps working alongside the URL: `app.summarize(text, 2).local()`.
+/// Return up to `max_sentences` sentences in their original order.
 #[endpoint(method = "POST")]
 pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> {
     anyhow::ensure!(max_sentences > 0, "max_sentences must be at least 1");

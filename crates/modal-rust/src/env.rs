@@ -13,8 +13,7 @@
 //! NEVER rename a variable: deployed images bake these names into `ENV` layers, so
 //! a rename strands every already-deployed app.
 //!
-//! The user-facing table (purpose, where read, public vs internal) lives in
-//! README.md § "Environment variables".
+//! See `docs/reference.md` for the public environment variables.
 
 /// Cargo package built/invoked remotely (`cargo build -p <pkg>`). Overrides the
 /// macro-detected `CARGO_PKG_NAME`. Read by `RemoteConfig::default()` /
@@ -62,9 +61,8 @@ pub const DEPLOY_APP: &str = "MODAL_RUST_DEPLOY_APP";
 /// baked into the image `ENV` for the deploy wrapper.
 pub const SNAPSHOT_BEST_EFFORT: &str = "MODAL_RUST_SNAPSHOT_BEST_EFFORT";
 
-/// INTERNAL (container-side escape hatch): set to a falsy value to make the
-/// wrappers print the build/exec commands instead of running them. Read only by
-/// the Python wrappers.
+/// INTERNAL: disabling the persistent child executes ordinary calls in fresh
+/// processes. Only the web-server launcher treats this as a dry run.
 pub const SERVE: &str = "MODAL_RUST_SERVE";
 
 /// INTERNAL: baked into the deploy image `ENV` when any entrypoint enables

@@ -1,0 +1,166 @@
+# Command and configuration reference
+
+[First app](getting-started.md) · [Examples](../examples) · [Python compatibility](PARITY.md)
+
+## Commands
+
+Install [`modal-rust-cli`](../crates/modal-rust-cli) for the `modal-rust` binary.
+Use [`modal-rust`](../crates/modal-rust) as the library dependency.
+Run `modal-rust <command> --help` for flags and defaults.
+
+| Command | Behavior |
+| --- | --- |
+| `doctor --rust [--project DIR]` | Check for credentials locally, locate Cargo and rustc, and check the release panic profile. Missing credentials fail the check. |
+| `run NAME [--project DIR] --input JSON` | Resolve the named entrypoint, upload source and invoke an ephemeral Function. |
+| `deploy NAME [--project DIR] --app APP` | Check that `NAME` exists, then publish **every entrypoint in the manifest** as a separate Function with a shared image. |
+| `call NAME --app APP --input JSON` | Resolve the deployed Function and invoke the prebuilt runner. No project directory needed. |
+| `volume put VOLUME LOCAL [REMOTE] [--force]` | Upload a file or directory. Creates a missing Volume. Use `--force` to overwrite existing files. |
+
+`--project` defaults to the current directory. Point it at the **crate** in a
+workspace. `--app` defaults to `modal-rust-add-deploy`. Choose a distinct app
+name to avoid updating someone else's deployment.
+
+Supply `--input` inline or as `@path/to/input.json`. Omitting it sends
+`{"a":40,"b":2}`, so pass `'{}'` explicitly for a zero-argument function.
+A file only changes how the CLI reads the input. Function payloads still
+travel inline.
+
+## Function discovery
+
+For `run` and `deploy`, the CLI normally builds a temporary runner and reads
+its `--describe` manifest. It caches the manifest locally. If the crate has its
+own [`modal_runner` binary](../examples/own-runner-bin), the CLI uses that
+binary. With a local runner available, `run` can check input types before
+uploading. `call` skips discovery entirely.
+
+| Situation | Option |
+| --- | --- |
+| A dependency only builds on Linux | `--remote-describe` requests discovery on Modal. A cache miss uses billable compute. Local build failures never select this automatically. |
+| Conditional compilation may change the entrypoints | `--verify-manifest` compares discovery results before proceeding. Both paths [share a cache key](../crates/modal-rust-cli/src/programmatic.rs). Agreement can come from the same cached manifest twice. It does not prove that a Linux build ran. |
+| You already have a `modal-rust/describe@1` file | `--manifest FILE` uses the file and skips the local build. The selected name must be present. |
+| You only need one simple entrypoint | `--no-local-build` alone constructs a single entry from the name and inline flags. **Decorator settings are lost**, including secrets, volumes and webhook settings. |
+
+Choose one discovery mode. A supplied manifest or `--no-local-build` takes
+precedence over verification and remote discovery. None of these options
+skips compilation of the executable on Modal.
+
+## Resources and images
+
+The [macro](../crates/modal-rust-macros/src/args.rs) sets defaults.
+[CLI overrides](../crates/modal-rust-cli/src/programmatic.rs) apply to the
+selected entrypoint only. **CPU units differ between the two interfaces.**
+
+| Resource | Rust attribute argument | Equivalent CLI override |
+| --- | --- | --- |
+| Two processor cores | `cpu = 2.0` | `--cpu 2000` in millicores |
+| 4,096 mebibytes of memory | `memory = 4096` | `--memory 4096` |
+| One graphics processing unit (GPU) | `gpu = "T4"` | `--gpu T4` |
+| Ten minutes | `timeout = 600` | `--timeout 600` in seconds |
+
+The default timeout is 1,800 seconds for `run` and 300 seconds for a deployed
+Function. Compilation on `run` consumes the Function's memory and time.
+For large builds, consider `deploy` to move compilation to the image build.
+
+- [Autoscaling](../examples/autoscaling) controls `min_containers`,
+  `max_containers`, `buffer_containers` and `scaledown_window`.
+  Keep [input concurrency](PARITY.md#concurrent-inputs) at one per container.
+- [Image steps](../examples/pip-apt-image) support system packages, Python
+  packages and shell commands. Use `image = Image(...)` for a function or
+  `RemoteConfig` and `DeployConfig` for shared defaults. On deploy the **first
+  image specification** in the deployment plan applies to all entrypoints.
+  Split incompatible images into separate apps.
+- [CUDA vector addition](../examples/cuda-vector-add) loads the GPU driver
+  dynamically. [Burn](../examples/burn-add) needs a CUDA development image and
+  the Rust toolchain. Requesting a GPU alone does not install a toolkit.
+
+## Rust calls
+
+[`App::local()`](../examples/quickstart/tests/local.rs) discovers registered
+handlers in the linked crate. [`App::connect`](../examples/ways-to-call/src/bin/ways_to_call.rs)
+adds the remote client. The CLI enables `client` for you. See
+[dependency placement](getting-started.md#call-from-another-rust-module)
+for your own binaries and tests.
+
+| Task | Approach |
+| --- | --- |
+| Pass named arguments | The macro generates a typed method and an `Input` struct. Import the generated trait, such as `AddCall`. |
+| Accept a [custom struct](../examples/custom-types) as the sole input | For a single bare custom type, pass the struct to `app.function(name)`. Its fields form the input object. There is no extra wrapper field or generated call trait. |
+| [Submit one job](../examples/background-jobs) | `.spawn().await?` returns a handle. `.get(None).await?` uses the configured default wait. Stopping a local wait does not cancel remote work. |
+| [Fan out](../examples/fan-out-map) | `.map(inputs)` collects an ordered vector. On a typed call, the input passed to the method that created the handle is discarded. Each item must supply the complete input. |
+| [Run for side effects](../examples/spawn-map-foreach) | `.for_each(inputs)` waits and discards outputs. `.spawn_map(inputs)` returns after submission. |
+| [Inspect a deployment](../examples/deploy-and-call) | `App::dry_run` and `dump_deploy_manifest` project requests offline. They cannot establish remote behavior. |
+
+## Storage and credentials
+
+Use [named secrets](../examples/secrets) for credentials. `required_keys`
+applies to every named secret on that entrypoint. Keep inline `env` values
+non-sensitive. They appear in source and the manifest. The client creates a
+named secret if missing, so changing a literal may leave an existing value in use.
+
+[Volume mounts](../examples/volumes) take `"/mount/path=volume-name"` entries.
+Use [`Volume::put`](../crates/modal-rust/src/volume.rs) or `volume put` to
+upload files, then read the mounted path in the handler. For smaller shared
+values, see the [Dict](../examples/dict-kv) and [Queue](../examples/queue-pipeline)
+examples. For all three handles, `from_name` creates a missing object.
+Use `lookup` to require an existing object.
+
+## Web and state
+
+- [`#[cls]`](../examples/stateful-class) stores the result of `#[enter]` in
+  the runner process. A restarted process can initialize again. Each
+  `#[method]` has its own dotted name and inherits class settings unless
+  overridden. Deployed classes can request a [memory snapshot](../examples/snapshot-class)
+  of initialized state. Make initialization safe to repeat.
+- [`#[endpoint]`](../examples/web-endpoint) accepts a request body containing
+  the input object. On deploy it gets a **public** address by default.
+  Set `requires_proxy_auth = true` for Modal proxy authentication. Send
+  requests to that address after deployment. `call` expects a regular
+  Function. The response is the value itself. Decode errors return 422 and
+  handler failures return 500 with `kind` and `message`.
+- [`#[web_server]`](../examples/burn-lm-bench) runs a server on the declared
+  port. The server owns routing and streaming. The URL is available on deploy.
+
+## Execution model
+
+The [Rust client](../crates/modal-rust-sdk) sends the entrypoint and serialized
+input to an importable Python adapter on Modal. The [run adapter](../crates/modal-rust/src/remote/wrapper.py)
+builds mounted source on a cache miss. The [deploy adapter](../crates/modal-rust/src/deploy/wrapper.py)
+executes only the binary baked into the image. Both normally keep one
+`modal_runner --serve` child alive and exchange one line per request and reply.
+A broken pipe or empty reply can trigger a second execution in a fresh process.
+Make writes idempotent.
+
+The [runner](../crates/modal-rust-runtime/src/lib.rs) looks up a registered
+function pointer and returns one JSON envelope per request. Use `eprintln!`
+for diagnostics. Standard output belongs to the protocol.
+
+| Error kind | Meaning |
+| --- | --- |
+| `decode_error` | Malformed input or a type mismatch |
+| `unknown_entrypoint` | No registered handler for this name |
+| `function_error` | Handler returned `Err`. [Serializable errors](../examples/error-handling) can include `details`. |
+| `encode_error` | Output serialization failed |
+| `panic` | The runner caught an unwinding panic. `.local()` calls the handler directly and can unwind into your caller. |
+
+The CLI exits with 0 for a successful envelope and 1 for a failed envelope.
+Build, transport and credential failures may occur before any envelope exists.
+
+## Environment variables
+
+The [registry](../crates/modal-rust/src/env.rs) also lists internal and
+test-only variables. Set these public options in the process running the CLI
+or your Rust program.
+
+| Variable | Effect |
+| --- | --- |
+| `MODAL_RUST_PACKAGE`, `MODAL_RUST_SOURCE_DIR` | Override library package and source discovery. The CLI infers both from `--project`. |
+| `MODAL_RUST_BASE_IMAGE`, `MODAL_RUST_INSTALL_RUST` | Choose a base image. Set the second variable to `1` if it needs a Rust toolchain. |
+| `MODAL_RUST_NO_CACHE` | `1` disables the run cache by default. An explicit `cache` attribute takes precedence. |
+| `MODAL_RUST_CACHE_TARGET` | `0` omits Cargo's `target/` from the run cache archive. |
+| `MODAL_RUST_DEP_PREBUILD` | `0` disables the separate dependency build layer during deployment. |
+| `MODAL_RUST_DEPLOY_APP` | Overrides `DeployConfig::default()` in Rust. Use `--app` with the CLI. |
+| `MODAL_RUST_SNAPSHOT_BEST_EFFORT` | `1` allows lazy initialization if snapshot preparation fails. The default fails container startup. |
+
+The internal container setting `MODAL_RUST_SERVE=0` runs ordinary calls in
+fresh processes. **It still executes user code.** Only the web-server launcher
+treats this setting as a dry run.

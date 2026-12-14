@@ -53,12 +53,7 @@ fn retries_ride_into_function_create() {
 }
 
 #[test]
-fn body_self_heals_once_the_flaky_step_settles() {
-    // The macro emits the user fn verbatim, so it stays a plain Rust fn that just
-    // forwards to `downstream::try_fetch`. Early attempts fail (transient); from
-    // SETTLES_AT on it succeeds — exactly the failure shape the retry policy absorbs.
-    // The retry COUNT is metadata, not behavior, so the body itself just returns Err
-    // then Ok across attempts.
+fn handler_outcome_depends_on_the_supplied_attempt() {
     let fail = example_retries::fetch(example_retries::Request {
         resource: "weights.bin".to_string(),
         attempt: 1,
@@ -69,7 +64,7 @@ fn body_self_heals_once_the_flaky_step_settles() {
         resource: "weights.bin".to_string(),
         attempt: example_retries::SETTLES_AT,
     })
-    .expect("the call heals once the flaky step settles");
+    .expect("the supplied attempt meets the threshold");
     // The REAL output: the fetched resource is carried through and the result records
     // the attempt that finally succeeded.
     assert_eq!(ok.resource, "weights.bin");

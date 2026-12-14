@@ -2,7 +2,7 @@
 name = "example-scheduled-job"
 version = "0.0.0"
 edition = "2021"
-description = "Teaches ONE concept: a DEPLOYED function that runs on a cron schedule with NO caller (`#[modal_rust::function(schedule = Cron(\"0 9 * * 1\"))]`). The decorator IS the config — the facade canonicalizes the `Cron`/`Period` form to a spec the SDK parses into Modal's `Schedule` (a Cron/Period oneof) and rides it onto the deploy FunctionCreate manifest's `schedule` (field 72), so Modal invokes the function automatically on that cadence."
+description = "Inspect cron metadata and test a report with explicit input."
 publish = false
 
 [lib]

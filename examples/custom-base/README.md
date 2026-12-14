@@ -1,42 +1,32 @@
-# custom-base
+# Choose a base image
 
-Pick the RUN base image and install the Rust toolchain through exposed build-config
-knobs (`RemoteConfig.base_image` / `.install_rust`, or the `MODAL_RUST_BASE_IMAGE` /
-`MODAL_RUST_INSTALL_RUST` env vars) without editing the function body. `probe`
-checksums an input value so you can confirm the body ran on your chosen image.
+Use a custom image when the default Rust image lacks system dependencies.
+If the base lacks Rust, set `install_rust = true` to add the toolchain
+[pinned by the client](../../crates/modal-rust-sdk/src/ops/mod.rs).
 
-## Run it
+## Inspect the build without credentials
 
-`probe` is a plain CPU function — it runs on any base image that carries a Rust
-toolchain. Set the base-image env vars so the chosen base (not the default
-`rust:*-slim`) actually runs the body:
-
-```bash
-cd examples/custom-base
-MODAL_RUST_BASE_IMAGE=python:3.12-slim MODAL_RUST_INSTALL_RUST=1 \
-  modal-rust run probe --input '{"value":42}'
-```
-
-Expected output (`checksum` is a deterministic FNV-1a of `value`):
-
-```json
-{"ok":true,"value":{"value":42,"checksum":<u64>}}
-```
-
-Note: `probe` requires `--input` with a `value` field. The CLI validates the input
-shape locally and fails fast (without calling Modal) if it does not match.
-
-Inspect the rendered image offline (no credentials): the driver builds a
-`RemoteConfig` pointed at a CUDA-devel base with `install_rust = true`, calls
-`App::dry_run`, and prints the rendered Dockerfile lines — no Modal, no network.
+From the repository root, run the [driver](src/bin/custom_base.rs).
 
 ```bash
 cargo run -p example-custom-base --bin custom_base
-# base:   FROM nvidia/cuda:12.6.3-devel-ubuntu22.04
-# rustup: RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable ...
 ```
 
-## Prereqs
+The driver calls `App::dry_run`. Look for `FROM nvidia/cuda:12.6.3-devel-ubuntu22.04`
+and the rustup command with `--default-toolchain 1.100.0`. This checks the
+planned image commands without building the image or requesting hardware.
 
-Modal credentials configured (`modal token new`) for the live run; the offline driver
-needs none. Run `modal-rust doctor --rust` to check your environment first.
+## Run on Modal
+
+The same options are available through environment variables. This example
+uses a Python base, installs Rust and invokes the [checksum function](src/lib.rs).
+[Configure credentials](../../docs/getting-started.md#run-on-modal) first.
+This command uses billable compute.
+
+```bash
+MODAL_RUST_BASE_IMAGE=python:3.12-slim MODAL_RUST_INSTALL_RUST=1 \
+  modal-rust run probe --project examples/custom-base --input '{"value":42}'
+```
+
+The result contains the input value and its 64-bit checksum. The checksum
+is independent of the base image. Check the build logs to verify the image.

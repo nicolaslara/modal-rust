@@ -29,3 +29,27 @@ before pinning.
 | Modal Images guide | https://modal.com/docs/guide/images | 2026-06-03 | `run_commands` / pip install in an image layer to install the maturin-built wheel (E2) (§1.1) |
 | Modal local-data guide | https://modal.com/docs/guide/local-data | 2026-06-03 | Plain `str` in/out across the Modal boundary — same envelope text as the subprocess path crosses the PyO3 boundary (§1.2) |
 | modal-rs 0.1.3 source (extracted) | extracted 0.1.3 source: function_authoring.rs | 2026-06-03 | `FunctionCreate` needs a Python `function_serialized` + `image_id`; PyO3 does NOT remove the Python shim (§1.5, residual risk #5) |
+
+## E4 documentation review (2026-12-14)
+
+- [Published library](https://crates.io/crates/modal-rust/0.1.0-alpha.4)
+  and [command-line interface](https://crates.io/crates/modal-rust-cli/0.1.0-alpha.4).
+  Used these releases for the first-app test and local preflight.
+- [Modal Python 1.7.0](https://pypi.org/project/modal/1.7.0/),
+  [function signature](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/app.py#L900-L937),
+  [schedule check](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_functions.py#L720-L722)
+  and [parallel calls](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/parallel_map.py).
+  Compared the wheel source with the [macro parser](../../crates/modal-rust-macros/src/args.rs),
+  [call handles](../../crates/modal-rust/src/function.rs) and
+  [invocation client](../../crates/modal-rust-sdk/src/ops/invoke.rs).
+- Modal guides on [input concurrency](https://modal.com/docs/guide/concurrent-inputs),
+  [retries](https://modal.com/docs/guide/retries) and
+  [memory snapshots](https://modal.com/docs/guide/memory-snapshots).
+  Compare the [run](../../crates/modal-rust/src/remote/wrapper.py) and
+  [deploy](../../crates/modal-rust/src/deploy/wrapper.py) adapters with
+  the [offline dispatch checks](knowledge.md#dispatch-checks).
+- PyO3 [building and distribution](https://pyo3.rs/main/building-and-distribution.html)
+  and [parallelism](https://pyo3.rs/main/parallelism.html), plus
+  [Rust foreign function interfaces](https://doc.rust-lang.org/nomicon/ffi.html).
+  These inform the design comparison. They provide no timing measurements
+  for this project.

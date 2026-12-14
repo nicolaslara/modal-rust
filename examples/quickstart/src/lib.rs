@@ -15,10 +15,6 @@
 // quickstart:begin
 use modal_rust::function;
 
-/// Add two integers — the whole function. `#[function]` generates the JSON
-/// input/output plumbing, registers the entrypoint via `inventory`, and adds a
-/// typed `app.add(2, 3)` method to `App` (brought into scope with one `use`:
-/// `use quickstart::AddCall;`, or `use quickstart::*;`).
 #[function]
 pub fn add(a: i64, b: i64) -> anyhow::Result<i64> {
     Ok(a + b)

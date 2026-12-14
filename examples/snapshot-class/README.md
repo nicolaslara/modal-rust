@@ -1,15 +1,8 @@
 # snapshot-class
 
-Pay an expensive `#[enter]` build **once, ever** with
-`#[modal_rust::cls(enable_memory_snapshot = true)]`.
-
-A plain `#[cls]` (see `examples/stateful-class`) runs `#[enter]` once per *warm*
-container and reuses the result by `&self` — but a **cold** container, after
-scale-to-zero, re-runs `#[enter]` from scratch. For a genuinely expensive build
-that cold-start cost recurs forever. `enable_memory_snapshot = true` adds one
-flag: a **deployed** app runs `#[enter]` once, Modal snapshots the loaded
-process, and every later container — cold ones included — **restores** the
-already-built state instead of re-running the build.
+A deployed class with `enable_memory_snapshot = true` primes its state
+before snapshot capture. A container restored from that snapshot can skip
+initialization. Keep `#[enter]` safe to repeat across processes and captures.
 
 Here the expensive state is a sorted word-concordance index over an embedded
 corpus (`src/concordance.rs`): `#[enter]` tokenizes the corpus, counts every
@@ -23,11 +16,7 @@ pub struct Concordance {
 
 #[cls(enable_memory_snapshot = true, timeout = 600)] // memory-snapshot Cls (deploy-only effect).
 impl Concordance {
-    /// Runs ONCE to build the expensive state (mirrors `@modal.enter()`). On a DEPLOYED
-    /// snapshot app this build runs a single time EVER: Modal snapshots the loaded process
-    /// and restores it on every later container, cold ones included, so `#[enter]` is not
-    /// re-run per cold start. (`Index::build` is offline + CPU-only here, but it stands in
-    /// for the real "read a large index / model weights" cost.)
+    /// A snapshot can preserve this deterministic index across cold starts.
     #[enter]
     fn load() -> anyhow::Result<Self> {
         Ok(Concordance {
@@ -66,7 +55,7 @@ on `deploy`, not `run`:
   non-snapshot `#[cls]`, and `#[enter]` falls back to the ordinary load-once
   (once per warm container) behavior.
 
-So you `run` to iterate locally and `deploy` to get the cold-start snapshot win.
+Use `run` to test changes on Modal and `deploy` to enable snapshots.
 
 **A failed prime fails loud.** If `#[enter]` errors (or panics) during the snapshot
 prime, the container init **fails visibly at deploy time** instead of silently
@@ -112,7 +101,7 @@ match.
 ## The frozen-`#[enter]`-state caveat
 
 A memory snapshot freezes the **entire process state** at the moment `#[enter]`
-finishes, and restores that exact state on every cold container. Anything
+finishes, and can restore that state in another container. Anything
 `#[enter]` captures is frozen identically across all restores:
 
 - **Environment variables** read in `#[enter]` keep the builder's values.

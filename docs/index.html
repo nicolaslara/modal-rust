@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>modal-rust — documentation index</title>
+<title>modal-rust documentation</title>
 <style>
-  :root { --fg:#1b1f24; --muted:#5c6770; --line:#e3e6ea; --accent:#2563c0; --localbg:#fff8ec; --localbd:#e7c98a; }
+  :root { --fg:#1b1f24; --muted:#5c6770; --line:#e3e6ea; --accent:#2563c0; }
   * { box-sizing: border-box; }
   body { margin:0; font:16px/1.55 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--fg); background:#fafbfc; }
   .wrap { max-width: 920px; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
@@ -17,54 +17,35 @@
   a.card:hover { border-color: var(--accent); transform: translateY(-1px); }
   a.card .t { font-weight: 650; color: var(--accent); }
   a.card .d { color: var(--muted); font-size: .9rem; margin-top: .2rem; }
-  .tag { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing:.03em; padding:.1rem .4rem; border-radius:5px; vertical-align: middle; margin-left:.4rem; }
-  .tag.html { background:#eaf1fb; color:#2563c0; }
-  .tag.md { background:#eef1f3; color:#5c6770; }
-  .local { background: var(--localbg); border-color: var(--localbd); }
-  .note { color: var(--muted); font-size: .85rem; margin:.4rem 0 0; }
-  code { background:#eef1f3; padding:.05em .35em; border-radius:4px; font-size:.85em; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>modal-rust documentation</h1>
-  <p class="lede">Run ordinary Rust functions on Modal — write a function, <code>app.add(2,3).remote().await?</code>.
-     This is the index for everything under <code>docs/</code>.</p>
+  <p class="lede">Write a Rust function, test it locally and run it on Modal.</p>
 
   <h2>Start here</h2>
   <div class="grid">
-    <a class="card" href="getting-started.md"><div class="t">Getting Started <span class="tag md">md</span></div><div class="d">Zero → write a function → <code>.local()</code> → <code>.remote()</code> → deploy + call. Token setup, core concepts, Python→Rust cheat sheet, troubleshooting.</div></a>
-    <a class="card" href="architecture.html"><div class="t">Architecture overview <span class="tag html">html</span></div><div class="d">Contributor-depth tour: crate map, the Registry/<code>typed!</code> seam, the run-vs-deploy boundary, the run &amp; deploy flows, with citations into the code.</div></a>
-    <a class="card" href="https://github.com/nicolaslara/modal-rust/blob/main/README.md"><div class="t">Project README ↗</div><div class="d">The repo front page: install, the macro path, the library API, examples. (Repo root, on GitHub.)</div></a>
+    <a class="card" href="../README.md"><div class="t">Quickstart</div><div class="d">Run the example in this repository without a Modal account.</div></a>
+    <a class="card" href="getting-started.md"><div class="t">Build your first app</div><div class="d">Create a library, add a test, configure credentials and deploy.</div></a>
+    <a class="card" href="../examples/README.md"><div class="t">Examples</div><div class="d">Find a working crate for your workload.</div></a>
   </div>
 
   <h2>Reference</h2>
   <div class="grid">
-    <a class="card" href="PARITY.md"><div class="t">Feature parity <span class="tag md">md</span></div><div class="d">Have / Partial / Missing vs the Modal Python client, with a prioritized gap list.</div></a>
-    <a class="card" href="ROADMAP.md"><div class="t">Roadmap &amp; tech debt <span class="tag md">md</span></div><div class="d">Next steps (cheap + big parity features), and the real vs cosmetic tech-debt backlog.</div></a>
-    <a class="card local" href="local/architecture-review-2026-06-10.html"><div class="t">Architecture review (2026-06-10) <span class="tag html">html</span></div><div class="d">The current full review: new issues + recommendations since the 2026-06-05 pass. Older reviews (issues now fixed) live in <code>local/archive/</code>.</div></a>
-    <a class="card" href="https://github.com/nicolaslara/modal-rust/blob/main/crates/modal-rust-sdk/README.md"><div class="t">SDK gRPC coverage ↗</div><div class="d">The lean first-party Modal gRPC client: which of the ~200 RPCs are implemented, with a coverage matrix.</div></a>
-    <a class="card" href="https://github.com/nicolaslara/modal-rust/blob/main/benchmarks/README.md"><div class="t">Benchmarks plan ↗</div><div class="d">The A/B-vs-Python benchmark scenarios (plan-only for now).</div></a>
+    <a class="card" href="reference.md"><div class="t">Commands and configuration</div><div class="d">Choose resources, discover functions and manage storage.</div></a>
+    <a class="card" href="PARITY.md"><div class="t">Port from Python</div><div class="d">Compare call semantics and configuration with the Python SDK.</div></a>
+    <a class="card" href="../crates/modal-rust-sdk/README.md"><div class="t">Rust client</div><div class="d">Check transport support and invocation limits.</div></a>
+    <a class="card" href="ROADMAP.md"><div class="t">Roadmap</div><div class="d">Review open issues and acceptance criteria.</div></a>
   </div>
 
-  <h2>Design proposals <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.8rem;color:var(--muted)">— forward-looking plans, not yet built</span></h2>
+  <h2>Design notes</h2>
   <div class="grid">
-    <a class="card" href="local-build-coupling.html"><div class="t">The local-build coupling problem <span class="tag html">html</span></div><div class="d">Why <code>modal-rust run</code> compiles the user's crate locally to read the entrypoint manifest, every way that coupling can hurt (F1: linux-only/<code>-sys</code> crates that won't build on the laptop), and the menu of fixes.</div></a>
-    <a class="card" href="precompile-builder-review.html"><div class="t">Precompile-on-builder vs inline-compile <span class="tag html">html</span></div><div class="d">Head-to-head design review of lifting the Rust build into a dedicated, reusable Modal builder container that emits a fingerprinted binary <code>run</code>/<code>deploy</code> fetch + exec. Recommendation: spike it, GPU + run first.</div></a>
+    <a class="card" href="architecture.html"><div class="t">Architecture history</div><div class="d">Explore the original runner contract and build design.</div></a>
+    <a class="card" href="local-build-coupling.html"><div class="t">Local build constraints</div><div class="d">Understand platform differences when discovering functions.</div></a>
+    <a class="card" href="precompile-builder-review.html"><div class="t">Builder proposal</div><div class="d">Review a proposed alternative for large builds.</div></a>
+    <a class="card" href="../benchmarks/README.md"><div class="t">Benchmark plan</div><div class="d">Compare builds and calls in Python and Rust.</div></a>
   </div>
-
-  <h2>Deep dives <span style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.8rem;color:var(--muted)">— local-only, not committed to the repo (<code>docs/local/</code> &amp; uncommitted)</span></h2>
-  <div class="grid">
-    <a class="card local" href="local/data-user-flows.html"><div class="t">Data &amp; user flows <span class="tag html">html</span></div><div class="d">Step-by-step run / deploy / call flows with SVG diagrams. (Anchor: <code>#deploy-flow</code>.)</div></a>
-    <a class="card local" href="local/archive/architecture-issues-2026-06-06.html"><div class="t">Architecture issues (archived) <span class="tag html">html</span></div><div class="d">Ranked issues + root-cause clusters from 2026-06-06 — all 12 now resolved; kept in <code>local/archive/</code> with the 2026-06-05 review.</div></a>
-    <a class="card local" href="local/examples-catalogue.md"><div class="t">Examples catalogue <span class="tag md">md</span></div><div class="d">The intended example set and what each demonstrates.</div></a>
-    <a class="card local" href="local/testing-strategy.md"><div class="t">Testing strategy <span class="tag md">md</span></div><div class="d">Offline-testing design: pure request builders, the in-process mock backend, snapshots; why we built our own vs reusing the Python mock.</div></a>
-    <a class="card local" href="local/ergonomics-and-docs-review.md"><div class="t">Ergonomics &amp; docs review <span class="tag md">md</span></div><div class="d">Prioritized API-friction + newcomer-docs findings (the source of the ergonomics-hardening work).</div></a>
-  </div>
-
-  <p class="note">Served locally (e.g. <code>python3 -m http.server 8765 --directory docs</code>). Markdown opens raw in the
-     browser; it renders formatted on GitHub. <span style="color:#9a7a2e">Highlighted</span> cards are local-only working
-     notes — they are not in the repository, so they will not exist in a fresh clone.</p>
 </div>
 </body>
 </html>

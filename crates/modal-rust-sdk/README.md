@@ -81,7 +81,7 @@ protocol-4 bytes. Arbitrary pickled Python classes and functions are unsupported
 
 ## Known invocation limits
 
-These are open issues, not completed guarantees. The
+The
 [roadmap's invocation section](../../docs/ROADMAP.md#open-invocation-correctness-go-sdk-comparison-2026-10-21)
 tracks the acceptance criteria.
 
@@ -103,6 +103,16 @@ tracks the acceptance criteria.
    duplicate work. There is no public remote call cancellation API. Deadline
    checks happen between awaited operations, so they do not enforce a hard cap
    on an in-flight request.
+5. **Overlapping inputs can receive each other's replies.** The adapters
+   share one runner pipe. Keep one input per container until calls are
+   serialized or replies are correlated. See the [offline check](../../docs/PARITY.md#concurrent-inputs).
+6. **Schedules are configuration only.** The [deployed adapter](../modal-rust/src/deploy/wrapper.py)
+   expects two arguments. A timer supplies none.
+
+The [synchronous input retry loop](src/ops/input_retry.rs) handles failures
+that Modal delegates to the client. A normal runner error envelope does not
+enter this loop. Separately, a missing reply from the child can cause a
+one-shot replay in the adapter.
 
 The unary retry helper permits up to eight attempts with exponential backoff and
 jitter. It retries errors classified as transient and returns other errors

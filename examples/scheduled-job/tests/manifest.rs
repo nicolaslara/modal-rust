@@ -1,11 +1,6 @@
-//! Offline proof (zero Modal, zero network) that the cron schedule on the decorator
-//! rides into the planned `FunctionCreate` manifest.
-//!
-//! `#[modal_rust::function(schedule = Cron("0 9 * * 1"))]` records the canonical spec
-//! `schedule = Some("cron:UTC:0 9 * * 1")` on the entrypoint's config. The facade's
-//! public, network-free `App::dry_run` projects exactly the request sequence a deploy
-//! WOULD send — so we assert that for the decorated `weekly_report` entrypoint the
-//! planned `FunctionCreate` carries the cron schedule. No live Modal, no credentials.
+//! `App::dry_run` projects the request without contacting Modal.
+//! The schedule on `weekly_report` must reach `FunctionCreate`.
+//! Timer dispatch requires a separate check of the deployed adapter.
 
 use modal_rust::{App, PlannedRequest, RemoteConfig};
 

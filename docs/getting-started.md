@@ -1,73 +1,31 @@
-# Getting Started with modal-rust
+# Run your first Rust function on Modal
 
-Write a Rust function, annotate it with `#[modal_rust::function]`, and run or deploy
-it on [Modal](https://modal.com) — no Python per project, no `modal` CLI required.
+Build a library that adds two integers. First test it on your machine, then
+run the same function on Modal. The final step creates a persistent deployment.
 
-This is the newcomer walkthrough. For the maintainer-level internals (crate map,
-frozen seams, data flows) see `docs/architecture.html`.
+You need [Rust and Cargo](https://rustup.rs/). This guide uses Rust 1.100.0 and
+`modal-rust` 0.1.0-alpha.4. You can finish the local test without a Modal account.
+Cargo needs network access to download dependencies on a fresh machine.
 
-One-line mental model for a Modal-Python user:
+## Create the library
 
-```text
-@app.function()            ->  #[modal_rust::function]
-def add(a, b): ...             pub fn add(a: i64, b: i64) -> anyhow::Result<i64> { ... }
+In a directory **outside** this repository, create a new crate.
 
-add.local(2, 3)            ->  app.add(2, 3).local()?
-add.remote(2, 3)           ->  app.add(2, 3).remote().await?
+```bash
+cargo new --lib my-app
+cd my-app
 ```
 
----
-
-## 1. Prerequisites
-
-- **A Rust toolchain** (stable). Install via <https://rustup.rs>.
-- **A Modal account + API token** — needed only for `.remote()` / `deploy` / `call`.
-  `.local()` needs nothing (no account, no network).
-  1. Sign up at <https://modal.com>.
-  2. Create a token (the Modal dashboard → Settings → API Tokens, or `modal token new`
-     if you have the Python `modal` CLI).
-  3. Make the token available to modal-rust in **either** form:
-     - `~/.modal.toml` (the standard Modal config file), **or**
-     - the `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` environment variables.
-
-modal-rust never logs or commits your token.
-
----
-
-## 2. Zero → a new crate
-
-A modal-rust crate is a **pure library**: a `Cargo.toml` with **one** modal
-dependency and a library with your `#[function]`s. There is **no runner binary to
-write** — the `modal-rust` CLI generates it for you.
-
-`Cargo.toml`:
+Replace the empty `[dependencies]` section of `Cargo.toml` with this one.
 
 ```toml
-[package]
-name = "my-app"
-version = "0.0.0"
-edition = "2021"
-
-[lib]
-name = "my_app"
-path = "src/lib.rs"
-
 [dependencies]
-modal-rust = { git = "https://github.com/nicolaslara/modal-rust" }
+modal-rust = "=0.1.0-alpha.4"
 serde = { version = "1", features = ["derive"] }
 anyhow = "1"
 ```
 
-You add only `modal-rust` (plus `serde`/`anyhow` for your handler types). No
-`[[bin]]`, no `src/bin/`. The macro routes its generated code through the
-`modal-rust` facade — the serde_derive pattern — so there is no
-`modal-rust-runtime` or `inventory` to add, and **no dependency rename**.
-
----
-
-## 3. Write your first function
-
-`src/lib.rs`:
+Replace `src/lib.rs` with the function and its test.
 
 ```rust
 use modal_rust::function;
@@ -76,270 +34,137 @@ use modal_rust::function;
 pub fn add(a: i64, b: i64) -> anyhow::Result<i64> {
     Ok(a + b)
 }
-```
 
-The macro:
-
-- emits your function unchanged (it stays a plain Rust `fn` you can call directly);
-- generates a nameable `add::Input { a, b }` / `add::Output` (= `i64`) pair;
-- registers the entrypoint via `inventory` (no `modal_registry()` builder to keep);
-- adds a typed `app.add(2, 3)` method to `App` (on a generated `AddCall` trait).
-
----
-
-## 4. No runner to write
-
-That is the whole crate. There is **no `src/bin/modal_runner.rs`** — the
-`modal-rust` CLI builds your library and generates the runner binary for it on the
-fly (it mirrors your crate's own `modal-rust` dependency so it resolves identically).
-You never write `main()` and never name any internal `__private` path.
-
-**Optional — bring your own runner.** If you want to wrap startup (initialize a
-tracing subscriber, read a config file, warm a cache) or run the binary directly
-without the CLI, ship a one-line `src/bin/modal_runner.rs`:
-
-```rust
-modal_rust::modal_runner!(my_app);
-```
-
-Pass your **library crate's** name (`my_app`) so its registered functions are linked
-into the runner binary (a `[[bin]]` does not auto-link its package's lib). Add the
-matching `[[bin]] name = "modal_runner"` target to `Cargo.toml`. The CLI
-**auto-detects** this bin and uses it as-is instead of generating one — so existing
-hand-written runners keep working unchanged. See
-[`examples/own-runner-bin`](../examples/own-runner-bin) for the full pattern.
-
----
-
-## 5. Run it locally (`.local()`)
-
-`.local()` runs the handler in-process — **zero Modal, zero network**. Bring the
-typed method into scope with one `use`:
-
-```rust
-use modal_rust::App;
-use my_app::AddCall;            // or `use my_app::*;`
-
-fn demo() -> anyhow::Result<()> {
-    let app = App::local();
-    let sum: i64 = app.add(2, 3).local()?;
-    assert_eq!(sum, 5);
-    Ok(())
+#[test]
+fn adds_locally() {
+    let app = modal_rust::App::local();
+    assert_eq!(app.add(2, 3).local().unwrap(), 5);
 }
 ```
 
-No Modal credentials are needed for `.local()`, so you can prove it in a unit test:
-
 ```bash
-cargo test -p my-app
+cargo test --lib
 ```
 
-The CLI's `doctor` is an OFFLINE preflight for your project — it checks your Modal
-credentials and (with `--rust`) that `cargo`/`rustc` are present and the release
-`panic` profile is `unwind` (the strategy the runner needs to capture panics):
+Look for `test adds_locally ... ok`. The test exercises the generated method,
+including serialization and dispatch. Calling `add(2, 3)` directly would only
+test the arithmetic.
+
+The macro derives an input struct with fields `a` and `b` using Serde.
+`anyhow` supplies this example's error type. The macro also generates the
+`AddCall` trait in the same module. In a separate binary or integration test,
+import `my_app::AddCall` to use `app.add(...)`.
+
+## Run on Modal
+
+Install the command-line interface (CLI) from the separate
+[`modal-rust-cli` crate](https://crates.io/crates/modal-rust-cli).
 
 ```bash
-modal-rust doctor --rust --project .
-# modal-rust doctor — preflight (OFFLINE) …
+cargo install modal-rust-cli --version 0.1.0-alpha.4 --locked
 ```
 
-(If you ship your own runner bin — section 4 — you can also exercise it directly:
-`cargo run -p my-app --bin modal_runner -- --entrypoint add --input-json
-'{"a":2,"b":3}'` prints `{"ok":true,"value":5}`, exactly what Modal runs remotely.)
+Use an existing `~/.modal.toml` profile or set both `MODAL_TOKEN_ID` and
+`MODAL_TOKEN_SECRET` in your shell. See [Modal credentials](https://modal.com/settings/tokens).
+Keep tokens out of code, input files and shell history.
 
----
+From `my-app`, check the toolchain and credential presence locally.
+`doctor` does not contact Modal or validate the token with the service.
 
-## 6. Run it on Modal (`.remote()`)
+```bash
+modal-rust doctor --rust
+```
 
-`.remote()` uploads this crate, builds it **in the Modal function body at call
-time**, and runs the freshly built runner. The first call to a fresh container
-compiles the dependency tree (this can take a few minutes — a cold build); later
-calls reuse the warm container and a persistent cargo cache.
+The next command uploads source and uses billable compute. It can also create a
+persistent build cache on a Modal Volume.
 
-> **Enable the `client` feature for orchestration code.** The default `modal-rust`
-> dependency is light (no gRPC client) — perfect for the function-only library above
-> and for `modal-rust run`/`deploy` (the CLI enables the client for you, section 8).
-> The moment *your own code* calls `App::connect`/`.remote()`/`.spawn()`/`.map()`/
-> `deploy`/`call`, add the feature on that crate:
->
-> ```toml
-> modal-rust = { git = "...", features = ["client"] }
-> ```
->
-> Keeping orchestration in a `[[bin]]` or `tests/` (with `client` on a
-> `[dev-dependencies]` edge) lets your `#[function]` library stay light, so the
-> in-container runner build stays fast. Without the feature these calls still
-> compile — they return a clear "requires the `client` feature" error at runtime.
+```bash
+modal-rust run add --input '{"a":2,"b":3}'
+```
+
+Expect one result on standard output. Compilation and progress messages go to
+standard error.
+
+```json
+{"ok":true,"value":5}
+```
+
+The CLI generates a temporary runner and normally builds it locally to discover
+your functions. Modal builds the Linux executable **inside the Function** on
+a cache miss. Edit `a + b` and run the command again to try a change. Restore
+the addition before continuing.
+
+## Deploy and call
+
+Choose an unused app name in your Modal environment. Replace `my-rust-add` in
+both commands if needed. Deploying to an existing name can update that app.
+Review every registered function first. **Deploy publishes all entries in the
+manifest**, including any web endpoints.
+
+```bash
+modal-rust deploy add --app my-rust-add
+modal-rust call add --app my-rust-add --input '{"a":40,"b":2}'
+```
+
+Expect `deployed: my-rust-add` and then `{"ok":true,"value":42}`.
+The image build compiles the runner. `call` invokes that binary without reading
+the local source or running Cargo. Local edits take effect on the next deploy.
+
+The deployment persists after your terminal closes. To stop the demo, select
+the app in the [Modal dashboard](https://modal.com/apps) and stop it.
+The build cache is a separate Volume and may be shared by other projects.
+
+## Call from another Rust module
+
+The CLI already includes the network client. If your own code needs
+`App::connect`, `.remote()`, `.spawn()`, `.map()`, deployment or offline request
+planning, enable the library's `client` feature. Replace the `modal-rust` line
+under `[dependencies]` for a library or binary. If only tests use it, keep
+the original dependency and add this line under `[dev-dependencies]`.
+
+```toml
+modal-rust = { version = "=0.1.0-alpha.4", features = ["client"] }
+```
+
+For example, save this as `tests/remote.rs`. The test is opt-in because it
+creates an ephemeral app and runs on Modal. Add Tokio under
+`[dev-dependencies]` for the async test.
+
+```toml
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
 
 ```rust
 use modal_rust::App;
 use my_app::AddCall;
 
-async fn demo() -> anyhow::Result<()> {
-    let app = App::connect("my-rust-app").await?;   // reads ~/.modal.toml / MODAL_TOKEN_*
-    let sum: i64 = app.add(2, 3).remote().await?;
-    assert_eq!(sum, 5);
+#[tokio::test]
+#[ignore = "uses Modal credentials and compute"]
+async fn adds_remotely() -> anyhow::Result<()> {
+    let app = App::connect("my-rust-dev").await?;
+    assert_eq!(app.add(2, 3).remote().await?, 5);
     Ok(())
 }
 ```
-
-**Package auto-detect:** `.remote()` builds `cargo build -p my-app` automatically —
-the `#[function]` macro captured your crate's package name (`CARGO_PKG_NAME`) at
-compile time. You do not set `MODAL_RUST_PACKAGE`; it remains only as an override.
-
-`.map(...)` fans out across many inputs (results in input order) and `.spawn(...)`
-is fire-and-forget (returns a handle to poll later) — both hang off the same typed
-method.
-
----
-
-## 7. Deploy & call
-
-`deploy` builds **once** into a persistent Modal app (the build runs at image-build
-time, baked into the image); `call` invokes the prebuilt runner with **no rebuild**.
-
-```rust
-use modal_rust::{App, DeployConfig};
-use my_app::AddCall;
-
-async fn demo() -> anyhow::Result<()> {
-    let app = App::connect("my-rust-app").await?;
-    let deployed = app.deploy_with(DeployConfig::for_app("my-rust-app-prod")).await?;
-    let sum: i64 = app.call(&deployed.name, "add", my_app::add::Input { a: 2, b: 3 }).await?;
-    assert_eq!(sum, 5);
-    Ok(())
-}
-```
-
-This is the **run-vs-deploy build boundary**: `run` builds at call time (source
-mounted, `cargo` in the function body); `deploy` builds at image-build time and the
-deployed runtime only ever executes the prebuilt `/app/modal_runner` — it never runs
-`cargo`.
-
----
-
-## 8. The CLI alternative
-
-You can drive the same paths from the `modal-rust` CLI without writing the calling
-code (the CLI builds your crate, reads `modal_runner --describe`, and invokes over
-gRPC):
 
 ```bash
-cargo install --git https://github.com/nicolaslara/modal-rust --package modal-rust-cli
-
-modal-rust run add    --project . --input '{"a":40,"b":2}'
-modal-rust deploy add --project . --app my-rust-app-prod
-modal-rust call add   --app my-rust-app-prod --input '{"a":40,"b":2}'
+cargo test --test remote -- --ignored
 ```
 
----
+`.remote()` runs the current project. To invoke a deployment by name, use
+`App::call` with `my_app::add::Input { a: 2, b: 3 }`. See the
+[deploy and call example](../examples/deploy-and-call) for the full program.
 
-## 9. Core concepts
+## Troubleshooting
 
-- **App** — your handle. `App::local()` is the offline, in-process handle (the only
-  one `.local()` needs); `App::connect(name)` is the online handle for
-  `.remote()`/`deploy`/`call`.
-- **Function** — one registered entrypoint. The macro adds a typed `app.<name>(..)`
-  method; you can also resolve one by string with `app.function("<name>")`.
-- **Registry / inventory** — how functions are discovered. `#[function]` registers
-  each entrypoint via `inventory`; the runner (generated by the CLI, or your own
-  `modal_runner!()` bin) collects them into the registry it dispatches against.
-- **The run-vs-deploy build boundary** — `.local()` runs in-process; `.remote()`
-  builds in the function body at call time (ephemeral); `deploy`+`call` builds once
-  into a persistent image and never rebuilds. This boundary is the product invariant.
-
----
-
-## 10. Python → Rust cheat sheet
-
-| Modal Python | modal-rust |
+| Symptom | What to check |
 | --- | --- |
-| `@app.function()` | `#[modal_rust::function]` |
-| `@app.function(gpu="T4", timeout=1800)` | `#[modal_rust::function(gpu = "T4", timeout = 1800)]` |
-| `@app.function(secrets=[Secret.from_name("s")])` | `#[modal_rust::function(secrets = ["s"])]` |
-| `@app.function(volumes={"/data": Volume.from_name("v")})` | `#[modal_rust::function(volumes = ["/data=v"])]` |
-| `def add(a, b): return a + b` | `pub fn add(a: i64, b: i64) -> anyhow::Result<i64> { Ok(a + b) }` |
-| `add.local(2, 3)` | `app.add(2, 3).local()?` |
-| `add.remote(2, 3)` | `app.add(2, 3).remote().await?` |
-| `add.map([...])` | `app.add(0, 0).map([add::Input { a: 1, b: 1 }, ...]).await?` |
-| `add.spawn(2, 3)` | `app.add(2, 3).spawn().await?` |
-| `modal run app.py` | `modal-rust run add --project .` |
-| `modal deploy app.py` | `modal-rust deploy add --project . --app <name>` |
-| `Function.from_name(app, "add").remote(...)` | `app.call("<app>", "add", input).await?` |
+| Cargo cannot find a binary in `modal-rust` | Install `modal-rust-cli`. Keep `modal-rust` in the library dependencies. |
+| `no method named add` | Bring `my_app::AddCall` into scope. A single custom input struct uses [named dispatch](../examples/custom-types) instead. |
+| `requires the client feature` or `NotConnected` | Check the dependency section above, then use `App::connect` for online calls. |
+| `decode_error` | Match the argument names and types. Use `{"a":2,"b":3}` for `add`. |
+| The local build needs Linux libraries | Use [remote discovery or a manifest](reference.md#function-discovery). |
+| The first run times out or runs out of memory | The Function's limits include compilation. Check the build logs, increase resources or move the build to deploy. |
+| A panic terminates the runner | Keep `panic = "unwind"` in the release profile. The runner can only catch unwinding panics. |
 
-See `docs/PARITY.md` for the full feature-by-feature comparison and the gaps still
-open.
-
----
-
-## 11. Troubleshooting
-
-**Platform-dependent dependencies and the cudarc pattern**
-
-The local describe build compiles your crate on your laptop (macOS, Windows, Linux)
-to extract the entrypoint manifest. This can fail on any OS where a *compile-time*
-dependency (a `-sys` crate, a `build.rs` script probing system headers, or a
-`#[cfg(target_os = ...)]` gate on an entrypoint) is unavailable — even though the
-remote Modal build on Linux would succeed. **The recommended pattern:** use
-compile-everywhere, link-at-runtime crates (the [cudarc](https://github.com/coreylowman/cudarc)
-pattern for CUDA — it compiles on any OS and JIT-links CUDA at runtime). This keeps
-`.local()` working on all platforms and the describe build offline-capable. Avoid
-`#[cfg]`-gating `#[function]` registrations across OS boundaries; if you must, either
-embrace the tooling's escape hatches (`--no-local-build`, `--manifest`) or prepare to
-use them once. The examples [`cuda-vector-add`](../examples/cuda-vector-add) and
-[`burn-add`](../examples/burn-add) follow this pattern.
-
-If the local build does fail, skip it with one of the two escape hatches (with
-`--no-local-build` the decorator can't be read, so the inline `--gpu/--timeout/...`
-flags supply the config; on a normal build those same flags just override it):
-
-```bash
-# Supply config inline and skip the local build:
-modal-rust run <entrypoint> --project . \
-  --no-local-build --gpu T4 --timeout 600 --input '{...}'
-
-# Or hand-write a describe@1 manifest and pass it:
-echo '{"schema":"modal-rust/describe@1","entrypoints":[{"name":"<entrypoint>","config":{"gpu":"T4","timeout_secs":600}}]}' > manifest.json
-modal-rust run <entrypoint> --project . --manifest manifest.json --input '{...}'
-
-# Or let Modal build + describe the crate for you (cached locally afterwards):
-modal-rust run <entrypoint> --project . --remote-describe --input '{...}'
-```
-
-A bare local build failure never auto-runs the remote path — it prints the
-diagnostic (which names `--remote-describe`) and exits, so there's no surprise
-remote build. `--verify-manifest` builds the manifest both locally and on Modal and
-fails if they disagree (catches a `#[cfg]`-gated entrypoint that's invisible to the
-local build).
-
-- **`no method named 'add' found for struct App`** — the typed method needs the
-  generated trait in scope. Add `use my_app::AddCall;` (named after the function) or
-  `use my_app::*;` at the call site.
-- **`.remote()` builds the wrong package / "package not found"** — the package is
-  auto-detected from the `#[function]` macro, so this should not happen for a
-  decorated crate. If you have a manual (no-macro) registry, set `MODAL_RUST_PACKAGE`
-  to your package name, or pass an explicit `RemoteConfig`.
-- **`NotConnected`** — you called `.remote()`/`deploy`/`call` on an offline app.
-  Use `App::connect(name)` (which reads your Modal token) instead of `App::local()`.
-- **First `.remote()` call hangs for minutes** — that is the cold in-body
-  `cargo build` compiling your dependency tree. Subsequent calls reuse the warm
-  container and the persistent cargo cache. A too-small `timeout = ...` can starve
-  the first cold build.
-- **`panic` error kind missing / process aborts on a handler panic** — modal-rust
-  needs the unwind panic strategy to capture panics. Do not set `panic = "abort"`
-  for the runner profile.
-- **Transient Modal capacity errors** (a call hangs, or "could not fetch task data")
-  — these are transient; retry. They are not a modal-rust bug.
-
----
-
-## Next steps
-
-- Browse [`examples/`](../examples): `quickstart` (this guide — a pure library, no
-  runner bin), `cli-workflow` (drive a pure-library crate entirely from the CLI),
-  `own-runner-bin` (the bring-your-own-runner escape hatch), `add` (the manual
-  no-macro reference), `add-macro` (the full decorator surface), `orchestrate`
-  (a `.local()`/`.remote()`/`deploy` tour), and the GPU examples
-  (`cuda-vector-add`, `burn-add`).
-- Read `docs/PARITY.md` for Modal feature parity, and `docs/architecture.html` for
-  the internals.
+[Command and configuration reference](reference.md) · [Python SDK comparison](PARITY.md) · [More examples](../examples)

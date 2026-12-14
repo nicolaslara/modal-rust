@@ -2,7 +2,7 @@
 name = "example-retries"
 version = "0.0.0"
 edition = "2021"
-description = "Teaches ONE concept: make a flaky function self-heal with an automatic retry policy (`#[modal_rust::function(retries = 5)]`). The decorator IS the config — the facade builds Modal's fixed-interval retry policy (backoff 1.0, 1s initial / 60s max delay, N retries, mirroring `_parse_retries(int)`) and rides it into the FunctionCreate manifest's `retry_policy`, so Modal automatically re-runs a failed call up to N times."
+description = "Configure a retry policy and test deterministic handler failures with explicit inputs."
 publish = false
 
 [lib]

@@ -23,6 +23,8 @@
 #   SKIP_LIVE=1 bash scripts/check-examples.sh
 #
 set -uo pipefail
+# Only explicit live commands may opt a driver into remote execution.
+unset RUN_REMOTE
 cd "$(dirname "$0")/.."
 
 pass=0
@@ -75,15 +77,15 @@ fi
 
 # run "<description>" "<expected substring>" "<bash command>"
 run() {
-  local desc="$1" expect="$2" cmd="$3" out
+  local desc="$1" expect="$2" cmd="$3" out status=0
   echo "── $desc"
   echo "   \$ $cmd"
-  out="$(eval "$cmd" 2>/dev/null)"
-  if [[ "$out" == *"$expect"* ]]; then
+  out="$(eval "$cmd" 2>&1)" || status=$?
+  if [[ "$status" -eq 0 && "$out" == *"$expect"* ]]; then
     echo "   ✓ $out"
     pass=$((pass + 1))
   else
-    echo "   ✗ expected to contain: $expect"
+    echo "   ✗ expected success and '$expect', got exit $status"
     echo "     got: $out"
     fail=$((fail + 1))
   fi
@@ -98,7 +100,7 @@ live() {
   echo "── $desc"
   echo "   \$ $cmd"
   local out ok=1
-  out="$(timeout 1800 bash -c "$cmd" 2>&1)"
+  out="$(timeout 1800 bash -c "$cmd" 2>&1)" || ok=0
   local expect
   for expect in "$@"; do
     if [[ "$out" == *"$expect"* ]]; then
@@ -136,15 +138,34 @@ echo
 
 # ───────────────────────── 1. OFFLINE (always) ─────────────────────────
 
-# quickstart — pure-library example (no runner bin; the CLI generates it). Offline
-# coverage: in-process tests prove add(2,3)==5; doctor --rust verifies the CLI
-# resolves the project without a hand-written runner bin (the banner is always
-# printed to stdout; credentials optional for the offline tier).
-run "quickstart: typed_local_add_returns_5 (in-process)" 'test result: ok' \
-  "cargo test -q -p quickstart -- typed_local_add_returns_5 2>&1"
+# Check the literal README commands even when the network tier is off. Only
+# execute commands defined here, never shell text extracted from Markdown.
+quickstart_remote="cargo run -p modal-rust-cli -- run add --project examples/quickstart --input '{\"a\":2,\"b\":3}'"
+require_readme_command() {
+  if ! grep -Fxq -- "$1" README.md; then
+    echo "README.md is missing the tested command: $1" >&2
+    exit 1
+  fi
+}
+require_readme_command "$quickstart_remote"
+
+check_local_example() {
+  local cmd="cargo test -p $1 --test local"
+  require_readme_command "$cmd"
+  run "README: $1" "$2 ... ok" "$cmd"
+}
+check_local_example quickstart typed_local_add_returns_5
+check_local_example stateful-class enter_runs_once_across_many_local_calls
+check_local_example web-endpoint typed_local_call_summarizes_for_real
+
+# Doctor checks credential presence locally. Scope placeholders to that
+# process so missing user credentials cannot mask a toolchain failure.
+offline_doctor() {
+  MODAL_TOKEN_ID=offline MODAL_TOKEN_SECRET=offline "$CLI" doctor "$@"
+}
 
 run "quickstart: doctor --rust (CLI resolves pure-library project)" 'modal-rust doctor — preflight (OFFLINE)' \
-  "${CLI} doctor --rust --project examples/quickstart"
+  "offline_doctor --rust --project examples/quickstart"
 
 # add-macro — macro path (struct I/O). Proven OFFLINE via cargo test: the
 # `add_registered_via_inventory_runner_envelope` test dispatches through the frozen
@@ -222,13 +243,13 @@ run "timeout-and-cache: timeout + cache ride through inventory (cargo test)" 'te
 run "cpu-memory: cpu + memory ride through inventory (cargo test)" 'test result: ok' \
   "cargo test -q -p example-cpu-memory 2>&1"
 
-# retries — decorator-is-config: a retry policy makes a flaky function self-heal.
+# The retry count configures failures visible to Modal.
 # Proven OFFLINE via cargo test (tests/manifest.rs): asserts `retries == 5` rides
 # into the FunctionCreate manifest's retry_policy.
 run "retries: retry count rides through inventory (cargo test)" 'test result: ok' \
   "cargo test -q -p example-retries 2>&1"
 
-# scheduled-job — decorator-is-config: a cron schedule runs the function on a cadence.
+# The schedule test checks metadata only.
 # Proven OFFLINE via cargo test (tests/manifest.rs): asserts the cron spec rides into
 # the FunctionCreate manifest's schedule field.
 run "scheduled-job: cron schedule rides through inventory (cargo test)" 'test result: ok' \
@@ -241,11 +262,10 @@ run "scheduled-job: cron schedule rides through inventory (cargo test)" 'test re
 # library run via the modal-rust CLI; the offline doctor preflight proves the CLI finds
 # the project without credentials or a runner bin.
 run "autoscaling: doctor offline preflight (pure library, no runner bin)" 'modal-rust doctor — preflight (OFFLINE)' \
-  "${CLI} doctor --project examples/autoscaling"
+  "offline_doctor --project examples/autoscaling"
 
 # stateful-class — load-once stateful class with `#[modal_rust::cls]`: `#[enter]` builds
-# the expensive state (an embedding model) ONCE per warm container, every `#[method]`
-# reuses the same singleton. Proven OFFLINE via cargo test: tests/local.rs asserts
+# the embedding model once per runner process. Proven OFFLINE via cargo test: tests/local.rs asserts
 # `#[enter]` runs exactly once across many `.local()` calls AND the embedding is real
 # (right width, deterministic, unit-norm); tests/manifest.rs asserts each method rides
 # into its own dotted FunctionCreate entrypoint (Embedder.embed gpu=A10G override,
@@ -255,7 +275,7 @@ run "stateful-class: load-once #[enter] + real embedding + dotted entrypoints (c
   "cargo test -q -p stateful-class 2>&1"
 
 run "stateful-class: doctor offline preflight (pure library, no runner bin)" 'modal-rust doctor — preflight (OFFLINE)' \
-  "${CLI} doctor --project examples/stateful-class"
+  "offline_doctor --project examples/stateful-class"
 
 # custom-base — pick the RUN base image + install the Rust toolchain through the
 # EXPOSED build-config knobs (RemoteConfig.base_image / .install_rust, or the
@@ -311,7 +331,7 @@ run "queue-pipeline: produce → blocking-get drain — mock Queue round-trip (c
 # call verbs require Modal and are documented compile/listed-only (their build is
 # covered by `cargo build`). Asserts the OFFLINE preflight banner the doctor prints.
 run "cli-workflow: doctor offline preflight (no driver binary)" 'modal-rust doctor — preflight (OFFLINE)' \
-  "${CLI} doctor --rust --project examples/cli-workflow"
+  "offline_doctor --rust --project examples/cli-workflow"
 
 # cuda-vector-add — decorator-is-config: gpu="T4" rides through the macro. Proven
 # OFFLINE via the CLI doctor preflight: the CLI resolves the project (finds the
@@ -319,7 +339,7 @@ run "cli-workflow: doctor offline preflight (no driver binary)" 'modal-rust doct
 # the live RUN_GPU tier below which runs the actual T4 kernel. (No tests/ dir in this
 # crate; the gpu= decorator contract is exercised end-to-end in the GPU tier.)
 run "cuda-vector-add: doctor offline preflight (gpu decorator via CLI path)" 'modal-rust doctor — preflight (OFFLINE)' \
-  "${CLI} doctor --project examples/cuda-vector-add"
+  "offline_doctor --project examples/cuda-vector-add"
 
 # own-runner-bin — the "bring-your-own runner" escape hatch. This is the SINGLE
 # workspace member that ships its own `modal_runner` bin (a hand-written one-liner
@@ -378,6 +398,8 @@ elif ! has_creds; then
   echo "                     ${CLI} call summarize --app modal-rust-cli-workflow-example --input '{\"text\":\"the quick brown fox\"}'"
   echo
 else
+  live "README: run quickstart on Modal" "$quickstart_remote" '{"ok":true,"value":5}'
+
   # LIVE (CPU): one orchestrate run drives .remote() + deploy + call.
   live "orchestrate: live .remote() + deploy + call (CPU)" \
     "RUN_REMOTE=1 cargo run -q -p example-orchestrate --bin orchestrate" \
