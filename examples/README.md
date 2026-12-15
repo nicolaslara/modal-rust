@@ -1,10 +1,10 @@
 # modal-rust examples
 
-Every directory here is a **real, compiled, tested crate** — written exactly as a
-downstream user would write it. They are the live reference for the `modal-rust`
-surface: each demonstrates one concept, ships its own `README.md` with the exact
-run command and expected output, and is covered by tests so a stale README is a
-test failure.
+Start with [quickstart](quickstart) to add two integers locally. Run
+`SKIP_LIVE=1 bash scripts/check-examples.sh` from the repository root to
+check the offline examples. Some examples require additional hardware or
+live resources. The [script](../scripts/check-examples.sh) lists the checks
+in each group.
 
 How they run:
 
@@ -20,15 +20,13 @@ How they run:
   `add-runner` bin); it is the low-level internals reference, not how a typical
   user writes code.
 
-The two **GPU/CUDA examples** (`cuda-vector-add`, `burn-add`) are excluded from
-`default-members`, so a bare `cargo build`/`test`/`clippy` and CI skip them — they
-only compile against a CUDA toolkit (present on Modal, absent on a typical dev
-box). `burn-add` is additionally a full workspace member only (not in the default
-set at all). Build them on a CUDA host or on Modal.
+The default Cargo checks include `cuda-vector-add`, which loads the GPU driver
+at runtime. `burn-add` needs a CUDA toolkit and is excluded from the default
+members. Run the GPU workloads on a suitable host or on Modal.
 
-Before any live run: `modal token new` (credentials) and `modal-rust doctor
---rust` (preflight). The full Rust-vs-Python parity inventory is in
-[`docs/PARITY.md`](../docs/PARITY.md); the caveats below are drawn from it.
+Before a live run, [configure credentials](../docs/getting-started.md#run-on-modal)
+and run `modal-rust doctor --rust`. Check the [Python comparison](../docs/PARITY.md)
+for limitations on concurrent inputs, retries and schedules.
 
 ## Index
 
@@ -48,9 +46,9 @@ Before any live run: `modal token new` (credentials) and `modal-rust doctor
 | [volumes](#volumes) | `volumes = [..]` persistent storage | `modal-rust run` |
 | [timeout-and-cache](#timeout-and-cache) | `timeout` / `cache` knobs | `modal-rust run` |
 | [cpu-memory](#cpu-memory) | `cpu` / `memory` knobs | `modal-rust run` |
-| [retries](#retries) | `retries = N` policy | `modal-rust run` |
+| [retries](#retries) | Retry metadata | `cargo test` |
 | [autoscaling](#autoscaling) | `min`/`max`/`buffer`/`scaledown` | `modal-rust run` |
-| [scheduled-job](#scheduled-job) | `schedule = Cron(..)` deployed cron | `modal-rust deploy` |
+| [scheduled-job](#scheduled-job) | Cron metadata | `cargo test` |
 | [stateful-class](#stateful-class) | `#[cls]` load-once-serve-many | `modal-rust run` |
 | [snapshot-class](#snapshot-class) | `#[cls(enable_memory_snapshot)]` | `modal-rust deploy` |
 | [web-endpoint](#web-endpoint) | `#[endpoint]` HTTP function | `modal-rust deploy` + `curl` |
@@ -189,8 +187,8 @@ modal-rust run notify --input '{"name":"ada","channel":"email"}'
 cargo run -p example-spawn-map-foreach --bin spawn_map_foreach   # offline tour
 ```
 
-Caveat: `starmap` is **single-arg-framed** in v0 — each mapped item is the one
-named-object input; a true multi-positional-arg `starmap` is not yet exposed.
+`starmap` delegates to `map`. Each item must supply the complete input,
+such as `add::Input { a, b }`. See the [map comparison](../docs/PARITY.md#calls-and-results).
 
 ## Config & decorators
 
@@ -278,17 +276,13 @@ Caveat: set `memory` high enough for any **in-body `cargo` build** on the run pa
 
 ### retries
 
-Make a flaky function self-heal with a retry policy (`retries = 5`). `fetch`
-simulates a downstream that fails twice then succeeds; the policy drives it to
-success with no retry loop in your code.
+[Inspect a retry policy](retries). The caller sets `attempt`.
+The adapter returns Rust handler errors as data, so `retries = 5` alone
+cannot recover a handler failure.
 
 ```bash
-cd examples/retries
-modal-rust run fetch --input '{"resource":"db","attempt":3}'
+cargo test -p example-retries --test manifest
 ```
-
-Caveat: the `attempt` field is a demo control to pick which simulated attempt
-runs — on a real deploy you do not pass it; Modal re-runs the whole call.
 
 ### autoscaling
 
@@ -306,20 +300,12 @@ Caveat: only **static** autoscaler config is supported; the live
 
 ### scheduled-job
 
-A deployed function that runs on a cron schedule with no caller
-(`schedule = Cron("0 9 * * 1")`). `weekly_report` rolls events into per-source
-totals. **Deploy is the primary command** — it registers the schedule.
+[Inspect cron metadata](scheduled-job) and test the report with explicit
+events. The adapter requires arguments that a timer does not supply.
 
 ```bash
-cd examples/scheduled-job
-modal-rust deploy weekly_report --app modal-rust-scheduled-job
-# invoke the body directly for testing:
-modal-rust call weekly_report --app modal-rust-scheduled-job --input '{...}'
-modal-rust run  weekly_report --input '{...}'   # ephemeral, no schedule
+cargo test -p example-scheduled-job --test manifest
 ```
-
-Caveat: the schedule only fires once **deployed**; `run`/`call` invoke the body
-on demand but do not register the cron.
 
 ## Images & the build boundary
 
@@ -329,8 +315,8 @@ Where the build happens and what base image carries it.
 
 Pick the RUN base image and install the Rust toolchain via build-config knobs
 (`RemoteConfig.base_image` / `.install_rust`, or `MODAL_RUST_BASE_IMAGE` /
-`MODAL_RUST_INSTALL_RUST`). `probe` checksums an input so you can confirm which
-image ran.
+`MODAL_RUST_INSTALL_RUST`). `probe` computes a checksum. The [driver](custom-base)
+checks the planned image and toolchain offline.
 
 ```bash
 cd examples/custom-base
@@ -358,7 +344,7 @@ surface.
 ### deploy-and-call
 
 The run-vs-deploy build boundary made explicit: `.remote()` uploads source and
-runs `cargo build` **in the function body** on every cold start; `deploy` runs
+runs `cargo build` **in the function body** on a cache miss; `deploy` runs
 `cargo build --release` **once** at image-build time and bakes the binary in, so
 each `call` invokes the prebuilt binary with no rebuild.
 
@@ -394,11 +380,9 @@ Load-once-serve-many: an expensive resource loaded once, reused across calls.
 
 ### stateful-class
 
-`#[modal_rust::cls]`: an `#[enter]` method loads an expensive resource once per
-warm container; each `#[method]` reuses it by `&self`. Every method becomes its
-own dotted entrypoint (`Embedder.embed`, `Embedder.dim`) carrying merged
-class + method config. Directly runnable — no deploy required, and GPU on the
-decorator does not force a deploy.
+`#[enter]` initializes state once per runner process. Each `#[method]`
+becomes a separate entrypoint. Calls to `Embedder.dim` and `Embedder.embed`
+can run in different containers. Both commands request a GPU.
 
 ```bash
 cd examples/stateful-class
@@ -411,10 +395,9 @@ Caveat: `#[cls]` is **Shape A only** in v0 — `#[enter]` + `#[method]`. No
 
 ### snapshot-class
 
-`#[modal_rust::cls(enable_memory_snapshot = true)]`: pay an expensive `#[enter]`
-build **once, ever**. A deployed app runs `#[enter]` once, Modal snapshots the
-loaded process, and every later container — cold ones included — restores the
-built state instead of re-running the build.
+`#[modal_rust::cls(enable_memory_snapshot = true)]` lets a deployed class
+restore initialized state from a snapshot. Initialization can run again
+when a new snapshot is needed.
 
 ```bash
 cd examples/snapshot-class
@@ -439,16 +422,16 @@ Expose a plain function over HTTP with one attribute,
 `#[modal_rust::endpoint(method = "POST")]`. An endpoint is a normal
 `#[function]`-shaped handler (same auto-IO, same decorators, same typed
 `app.summarize(..)` surface) that **also** gets a public URL when deployed —
-Modal wraps it in a FastAPI app and POSTs the input JSON as the body. No
-web-framework dependency in your crate.
+Modal wraps it in a FastAPI app. Send the JSON input to the address
+printed by `deploy`. These commands create a public endpoint.
 
 ```bash
 cd examples/web-endpoint
 modal-rust deploy summarize --app modal-rust-web-endpoint
-curl -X POST "https://<workspace>--modal-rust-web-endpoint-summarize.modal.run" \
+curl -X POST "<url-from-deploy>" \
   -H 'content-type: application/json' \
-  -d '{"text":"...","max_sentences":2}'
-modal-rust run summarize --input '{"text":"...","max_sentences":1}'   # typed, no URL
+  -d '{"text":"Rust is fast. Rust is safe.","max_sentences":2}'
+modal-rust run summarize --input '{"text":"Rust is fast. Rust is safe.","max_sentences":1}'   # typed, no URL
 ```
 
 Caveats (DEPLOY-ONLY HTTP, v0):
@@ -463,8 +446,8 @@ Caveats (DEPLOY-ONLY HTTP, v0):
 - Public by default (matching Modal); opt into auth with
   `requires_proxy_auth = true`.
 - v0 is one method, one request/response per fn. Routing, multiple methods,
-  streaming, websockets, `@asgi_app`/`@wsgi_app`/`@web_server`, and custom domains
-  are not yet available.
+  streaming and WebSockets need a [`#[web_server]`](burn-lm-bench) app.
+  Custom domains and Python web application adapters are unsupported.
 
 ## Data primitives (Dict / Queue)
 

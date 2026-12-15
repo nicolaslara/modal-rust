@@ -1,17 +1,9 @@
-//! `examples/snapshot-class` — pay the expensive `#[enter]` build ONCE, EVER.
+//! Prepare a class for snapshot capture during deployment.
 //!
-//! Teaching ONE concept: a memory-snapshot Cls, `#[modal_rust::cls(enable_memory_snapshot
-//! = true)]`. It is a plain load-once `#[cls]` (see `examples/stateful-class`) plus one
-//! flag that changes WHEN the expensive `#[enter]` load is paid.
+//! A restored runner can reuse the index. Initialization may run again
+//! in a fresh process or when preparing a new snapshot.
 //!
-//! A plain `#[cls]` runs `#[enter]` once per warm container and reuses the result by
-//! `&self` — but a COLD container (after scale-to-zero) re-runs `#[enter]` from scratch.
-//! For a genuinely expensive build that cold-start cost recurs forever. With
-//! `enable_memory_snapshot = true`, a DEPLOYED app runs `#[enter]` once, Modal snapshots
-//! the loaded process, and every later container — including cold ones — RESTORES the
-//! already-built state instead of re-running the build. The load-once win extends across
-//! cold starts, not just within one warm container.
-//!
+
 //! Here the expensive state is a sorted word-concordance [`Index`] over an embedded text
 //! corpus (built in [`concordance`]): `#[enter]` tokenizes the corpus, counts every
 //! word, and sorts the result so queries binary-search it. A real app would build a far
@@ -31,7 +23,7 @@
 //!
 //! FROZEN-`#[enter]`-STATE CAVEAT: anything `#[enter]` captures — env vars, the wall
 //! clock, RNG seeds, open connections — is frozen IN the snapshot and restored
-//! identically on every cold container. The snapshot is correct for the deterministic
+//! when a container restores that snapshot. The snapshot is correct for the deterministic
 //! index built here, but do NOT capture per-container or time-sensitive values in
 //! `#[enter]` and expect them to differ across restores.
 //!
@@ -66,11 +58,7 @@ pub struct Concordance {
 
 #[cls(enable_memory_snapshot = true, timeout = 600)] // memory-snapshot Cls (deploy-only effect).
 impl Concordance {
-    /// Runs ONCE to build the expensive state (mirrors `@modal.enter()`). On a DEPLOYED
-    /// snapshot app this build runs a single time EVER: Modal snapshots the loaded process
-    /// and restores it on every later container, cold ones included, so `#[enter]` is not
-    /// re-run per cold start. (`Index::build` is offline + CPU-only here, but it stands in
-    /// for the real "read a large index / model weights" cost.)
+    /// A snapshot can preserve this deterministic index across cold starts.
     #[enter]
     fn load() -> anyhow::Result<Self> {
         Ok(Concordance {

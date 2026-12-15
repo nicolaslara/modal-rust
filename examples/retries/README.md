@@ -1,28 +1,28 @@
-# retries
+# Configure retries
 
-Make a flaky function self-heal with an automatic retry policy
-(`#[function(retries = 5)]`). `fetch` simulates a downstream that fails the first
-two attempts and succeeds on the third; the retry policy drives it to success
-without any retry loop in your code.
-
-## Run it
+`#[function(retries = 5)]` attaches a retry policy to `fetch`. Run the
+[manifest test](tests/manifest.rs) from the repository root to inspect the
+planned count without contacting Modal.
 
 ```bash
-cd examples/retries
-modal-rust run fetch --input '{"resource":"db","attempt":3}'
+cargo test -p example-retries --test manifest
 ```
 
-Expected output (attempt 3 is the settling attempt, so the call succeeds):
+The caller supplies `attempt`. Values 1 and 2 produce an error. Values from
+3 onward succeed. Repeating the same input produces the same result.
+
+**A Rust `Err` alone does not trigger a Modal retry.** The adapter returns
+the error envelope as a successful response. The client can retry certain
+failures reported by Modal, but it never increments `attempt` for you.
+See [how retries work](../../docs/PARITY.md#retries-and-side-effects).
+
+With [credentials and the CLI](../../docs/getting-started.md#run-on-modal),
+try a single successful input on Modal.
+
+```bash
+modal-rust run fetch --project examples/retries --input '{"resource":"db","attempt":3}'
+```
 
 ```json
 {"ok":true,"value":{"resource":"db","attempt":3}}
 ```
-
-`attempt` is a demo field that lets you control which numbered attempt is
-simulated. On a real Modal deployment you would not pass `attempt` yourself —
-the retry policy re-runs the whole call automatically up to 5 times.
-
-## Prereqs
-
-Modal credentials configured (`modal token new`). Run `modal-rust doctor` to
-check your environment first.

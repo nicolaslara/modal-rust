@@ -1,7 +1,20 @@
-# modal-rust — Roadmap & Tech Debt
+# modal-rust roadmap
 
-Living backlog. Source for the ergonomics/docs items: `docs/local/ergonomics-and-docs-review.md`
-(prioritized table + 7 sub-30-min quick wins). Update this file as items land.
+For current support, see the [Python SDK comparison](PARITY.md).
+The following two dispatch issues take priority over adding features.
+
+## Open adapter issues
+
+- **Correlate concurrent replies.** Both adapters can give a caller another
+  input's result. [Offline reproduction](PARITY.md#concurrent-inputs).
+  Reject unsupported concurrency or serialize the full request and response
+  exchange. Include process startup and fallback in the design. Test two
+  overlapping callers against both adapters and verify each receives its own
+  result, including after a child restart.
+- **Handle timer calls.** The deployed adapter [requires two arguments](PARITY.md#scheduled-functions).
+  Reject incompatible schedules at registration or supply a zero-argument
+  adapter bound to one entrypoint. Test a timer invocation through the
+  adapter and verify a scheduled call on Modal before claiming support.
 
 ## Open: invocation correctness (Go SDK comparison, 2026-10-21)
 
@@ -50,10 +63,8 @@ Acceptance criteria:
   initially and then succeeds with the same input. Verify exhaustion and attempt
   counts. Keep user-error retries distinct from transport and infrastructure
   retries.
-- Correct the [retries example](../examples/retries/tests/manifest.rs): its current
-  tests check configuration and manually change the attempt input from 1 to 3.
-  They do not prove automatic recovery. Verify that mapped handler failures are
-  surfaced according to the documented map error semantics.
+- Extend the [retries example](../examples/retries/tests/manifest.rs) to
+  demonstrate recovery with unchanged input. Cover both unary and mapped calls.
 
 ### 3. Support large function arguments and results
 
@@ -96,178 +107,54 @@ Acceptance criteria:
 
 ---
 
-## DONE: newcomer ergonomics + real README examples (the P0s)
+## Documentation and examples
 
-All six landed via the ergonomics-hardening + runner-bin-removal workflows (the CLI
-generates the runner for bin-less crates; README snippets are extracted-from real,
-tested crates; the `AddCall` import is documented in the snippet itself). Kept for
-history — details below describe the PRE-fix state.
-
-1. **`modal_runner!()` macro.** Every crate hand-writes `src/bin/modal_runner.rs` + a
-   `[[bin]]` stanza, and the macro-path version reaches into `__private::runtime`, which
-   `crates/modal-rust/src/lib.rs:81` explicitly marks "NOT a stable public API." Ship a
-   one-liner macro so users write zero boilerplate and never touch `__private`.
-2. **`.remote()` package auto-detection.** `remote.rs` hardcodes `package = "example-add"`
-   in `RemoteConfig::default()` unless `MODAL_RUST_PACKAGE` is set. The CLI auto-detects via
-   `--project`, but the documented library path `App::connect(...).remote()` would try to
-   build `example-add` for anyone's crate — a footgun. Likely fixable by the macro capturing
-   `env!("CARGO_PKG_NAME")` in the *user's* crate and threading it into the config.
-3. **README install/authoring contradicts every example.** README shows `modal-rust` +
-   `use modal_rust::function;`, but all four macro examples need a `package = "modal-rust"`
-   rename + `extern crate modal_rust_facade as modal_rust;`. Resolve the `modal_rust` import
-   collision so the clean form in the README actually compiles in a real crate.
-4. **README headline snippet won't compile.** `app.add(2, 3)` needs the generated `AddCall`
-   trait in scope; the snippet omits it. Make the typed method auto-available (a prelude or
-   glob) so no extra import is needed.
-5. **No getting-started/tutorial.** `architecture.html` is maintainer-depth; the Modal-token
-   prerequisite is understated. Need a zero→local→remote→deploy walkthrough + concepts page +
-   Python→Rust cheat sheet + troubleshooting.
-6. **README examples must be REAL, compiled, tested crates** (user requirement). The simple
-   README snippets are liked precisely because they're clean — so make them their own crates
-   that read exactly as a real user would write them, build + test them in the workspace, and
-   keep the README snippets extracted-from / guarded-against the real crates so they can't
-   drift. The cleaner the better. (This depends on #1–#4 making the user code actually minimal.)
-
-**Refuted (confirmed fine):** the `App::local()/connect()` rename, the `Error` enum, and the
-deploy/call-vs-connect naming — one edge: a deployed `.call()` loses the typed `app.add()` sugar.
-
----
+The [quickstart](../examples/quickstart), [guide](getting-started.md) and
+[reference](reference.md) cover local and remote calls. Keep the README
+examples in sync with their source and run `SKIP_LIVE=1 bash scripts/check-examples.sh`
+for the offline checks.
 
 ## Next steps (features)
 
-### Cheap parity (the mock makes these testable offline now)
-- DONE: `cpu`/`memory` (`FunctionResources`), `retries` (int + `Retries(..)` struct),
-  image builders (`pip_install`/`apt_install`/`run_commands`) + a per-function custom
-  `image = Image(base/install_rust/apt/pip/run)` decorator field, `schedule` (Cron/Period),
-  inline `env={..}` secrets-from-dict + `required_keys`, autoscaling, `starmap`. Each
-  shipped with mock tests. Retry configuration is implemented; recovery from
-  Rust handler errors remains open in item 2 above.
-- Still cheap & open: `Secret.from_dotenv()` / `.env` file parsing; `cpu`/`memory` as a
-  `(request, limit)` tuple.
+See the [Python comparison](PARITY.md) for what works today.
 
-### Big parity (need real design)
-- ~~`Cls` (stateful classes: load-once `@enter` + `@method`)~~ — DONE (v0, Shape A):
-  `#[modal_rust::cls]` on an `impl` block with `#[enter]` (load-once `OnceLock` +
-  `modal_runner --serve`) and per-method dotted `"<Class>.<method>"` entrypoints with
-  merged class/method config; live-confirmed on a T4. `examples/stateful-class`.
-  Deferred to Shape B: `#[exit]` (marker reserved, emits `compile_error`) +
-  `modal.parameter` class params (use `#[cls(secrets=[..])]` + `std::env` for now).
-- ~~Web endpoints (`@fastapi_endpoint`)~~ — DONE (v0, `#[endpoint]`, FUNCTION type):
-  `#[modal_rust::endpoint(method = "POST", <any #[function] config>)]` exposes a plain
-  `#[function]`-shaped handler over HTTP on a **deployed** app — `webhook_config{type:
-  FUNCTION, method, requires_proxy_auth}` + the ASGI data formats ride the DEPLOY
-  `FunctionCreate` only (RUN stays wire-identical; the URL is deploy-only, D5). The
-  deploy image auto-adds `fastapi[standard]`; the baked wrapper gains a per-endpoint
-  `(request: Request)` adapter reusing the SAME `--serve` child (so `#[cls]`
-  load-once + memory snapshot compose with endpoints). Public by default,
-  `requires_proxy_auth = true` opts into Modal proxy-auth; `method` is required and
-  validated at compile time. DUAL surface: the fn keeps its typed
-  `.local()`/`.remote()` path alongside the URL. `examples/web-endpoint`. Named
-  follow-ups:
-  - ~~**`#[web_server]`**~~ — DONE (v0, deploy-only): the full-app shape (a real Rust
-    HTTP server behind `WEBHOOK_TYPE_WEB_SERVER`) — routing, multiple methods,
-    streaming, websockets all work because Modal proxies the raw port. The annotated
-    `(port: u16) -> anyhow::Result<()>` fn launches the server and blocks; reuses v0's
-    `webhook_config` plumbing. Dogfood: `examples/burn-lm-bench` (burn-lm-http on GPU).
-    Remaining: the ephemeral `modal serve`-style RUN URL.
-    (`#[asgi_app]` stays reserved-only — a Rust fn cannot return a Python ASGI app.)
-  - **Custom domains / `requested_suffix` / `web_endpoint_docs`** — the remaining
-    `WebhookConfig` knobs (v0 takes Modal's default URL label, no OpenAPI docs page).
-  - **`#[endpoint]` on a `#[cls]` method** (stateful endpoints) — currently a
-    compile error.
-  - **Ephemeral dev URL** — the `modal serve`-style URL on the RUN boundary (v0 is
-    deploy-only).
-  - **Surface the assigned `web_url`** — print it from `modal-rust deploy` / carry it
-    on `DeployedApp` (the SDK already returns it on the create:
-    `CreatedFunction.web_url`).
-- ~~`Dict` / `Queue` (distributed key/value + queue)~~ — DONE (v0 subset):
-  `modal_rust::Dict` / `modal_rust::Queue` typed handles (client-gated, app-independent)
-  over the full unary RPC surface — named lifecycle (`from_name`/`lookup`/
-  `from_name_in`/`delete`), Dict `get`/`put`/`put_if_absent`/`pop`/`contains`/`len`/
-  `clear`, Queue `put`/`put_many`/blocking `get`/`get_many`/`len`/`clear`, plus `_raw`
-  byte escape hatches. Values ride a **restricted-pickle codec** (the Go/JS-client
-  precedent): plain data round-trips with Python; `&str` keys are byte-exact
-  CPython protocol-4 pickle so key lookup interops both ways; a pickled Python
-  custom class fails with a typed codec error. Blocking `get(timeout)` mirrors
-  Python via a client-side poll loop (`None` = forever, `Some(d)` = timeout →
-  `Ok(None)`, `Some(ZERO)` = non-blocking). `examples/dict-kv` +
-  `examples/queue-pipeline`, stateful mock store in the testkit. Named follow-ups:
-  - **Iteration** — `keys()/values()/items()` (`DictContents`, the surface's only
-    streaming RPC) and Queue `iterate()` (`QueueNextItems` cursor).
-  - **Ephemeral objects** — `Dict::ephemeral()`/`Queue::ephemeral()` guard types +
-    the 300 s heartbeat task (design fixed in `docs/local/dict-queue-design.md` §3.3).
-  - **Queue partitions + TTL knobs** — the builders already carry
-    `partition_key`/`partition_ttl_seconds` internally (empty / 24 h defaults), so
-    exposing them is additive.
-  - **Dict batch `update(many)`** and block-on-full `put` retry.
-- Next big subsystems: `Sandbox`/NFS.
-- ~~**`enable_memory_snapshot` / Cls memory-checkpointing** (high value, `snapshot.py`)~~
-  — DONE (v0, CPU-only, `#[cls]`-only): `#[cls(enable_memory_snapshot = true)]` makes the
-  expensive `#[enter]` load run **once ever** on a *deployed* app — Modal snapshots the
-  loaded process and restores it on every (even cold) container start, extending
-  load-once-serve-many across the cold-start path. DEPLOY-ONLY (the flag rides into
-  `Function.checkpointing_enabled`/`is_checkpointing_function` only at the deploy boundary;
-  RUN stays wire-identical), built on a typed `prime` lifecycle frame on the `--serve` loop
-  (a FAILED prime fails container init loudly by default; `MODAL_RUST_SNAPSHOT_BEST_EFFORT=1` opts into degrading to lazy `#[enter]`). `examples/snapshot-class`. Named
-  follow-ups:
-  - **GPU snap/restore split** — a CPU snapshot blocks GPU access in the snap window, so a
-    GPU `#[cls]` must load on CPU inside the snapshot window and move to the GPU *after*
-    restore. This lands as the documented-but-not-built `restore` lifecycle frame + a
-    `#[restore]` (post-restore) macro hook — additive on top of v0's typed frames.
-  - **`enable_gpu_snapshot`** — Modal's GPU-memory snapshot variant, gated on the split above.
-  - **`#[function(enable_memory_snapshot)]`** — `#[function]`-level snapshot support (v0 is
-    `#[cls]`-only; the macro currently `compile_error`s the function form).
+- **Invocation.** Support blob-backed arguments and results, streaming maps
+  and explicit error handling per input.
+- **Resources.** Support separate requests and limits for `cpu` and `memory`.
+  Add a way to import a local environment file as a secret.
+- **Classes.** Add class parameters and a teardown hook. Split CPU snapshot
+  preparation from GPU initialization after restore. Evaluate GPU snapshots
+  and snapshots for ordinary functions.
+- **Web.** Add a temporary development URL, custom domains and endpoint
+  labels. Consider supporting `#[endpoint]` on a class method.
+- **Storage.** Add Dict iteration and batch updates. Support Queue partitions,
+  expiry and retry on full queues. Add ephemeral lifetimes for both and
+  host-side downloads for Volumes.
+- **Sandboxes.** Consider a typed client for isolated command execution.
 
-### Build path / architecture (design done, not built)
-- **Local-build coupling** — `modal-rust run` extracts the arch-independent entrypoint
-  manifest by an arch-dependent means: it compiles + execs the user's crate *locally*
-  (`cargo build --bin modal_runner` → `--describe`). The headline failure mode (F1):
-  a crate with linux-only / `-sys` / bindgen / `compile_error!`-on-non-linux deps
-  compiles for the container but **not** on a macOS/Windows laptop, so the local
-  describe build fails before any Modal interaction. Other modes: SILENT (a wrong
-  manifest from cfg/feature skew between laptop and container) and COST (redundant
-  local builds). Full problem map + the menu of fixes:
-  [`docs/local-build-coupling.html`](local-build-coupling.html) (written 2026-06-11
-  from the dict/queue live-debugging session).
-- **Precompile-on-builder spike** — lift the Rust build out of the run-function-body
-  and the deploy-image-layer into a dedicated, long-lived Modal **builder** container
-  that emits a binary keyed by a content fingerprint; both `run` and `deploy` then
-  become "fetch the prebuilt binary, exec it." Keeps both hard design stances. Wins
-  concentrate on the GPU path (compile on cheap CPU, not GPU minutes), the run dev-loop
-  (the build cache becomes a first-class warm builder), and deploy image
-  size/rebuild-cascade. New costs: cross-arch correctness, artifact-identity
-  discipline, a second cold-path hop. Recommendation: **spike it, scoped to GPU + run
-  first.** Head-to-head design review:
-  [`docs/precompile-builder-review.html`](precompile-builder-review.html).
+### Build path and architecture
 
-### Infra / quality
-- **Benchmarks runnable** — wire the plan-only A/B-vs-Python harness (cold/warm build, deploy,
-  invoke latency, `.map` at N, spawn, GPU cold-start). Currently `workpads/benchmarks` is plan-only.
-- **Publish prep** — if crates.io is ever a goal: version the path deps, lock the public API.
+- **Keep discovery caches separate.** Local and remote discovery share a
+  [cache key](../crates/modal-rust-cli/src/programmatic.rs). Ensure
+  `--verify-manifest` compares independently obtained results. The
+  [discovery options](reference.md#function-discovery) cover Linux-only
+  builds. The [original analysis](local-build-coupling.html) describes the
+  failure modes.
+- **Evaluate the [dedicated builder proposal](precompile-builder-review.html).**
+  Compare warm builds, GPU time and image size. Moving compilation to another
+  service would change the current [build contract](reference.md#execution-model).
+  Check architecture compatibility and artifact identity before considering it.
+- **Benchmark before changing dispatch.** Keep the persistent runner as the
+  baseline. The [benchmark plan](../benchmarks/README.md) needs a runnable
+  harness for cold builds, warm calls, deployment, maps and spawning.
+  Compare an optional Python extension only if local dispatch accounts for
+  appreciable end-to-end latency.
 
----
+## Maintenance
 
-## Tech debt
-
-### Real (worth fixing)
-- ~~The two `DEFAULT_DEPLOY_APP` constants hold different strings~~ — FIXED: the CLI
-  re-exports the facade's single constant.
-- ~~Runner-bin boilerplate~~ — FIXED: the CLI generates the runner for bin-less crates
-  (runner-bin-removal).
-- Large files: the M1 mechanical splits landed — sdk `ops/function/{parse,spec,rpc}.rs`,
-  `ops/image/{render,build}.rs`, macros `src/{args,cls,emit,specs}.rs` (all public paths
-  preserved via re-exports). Remaining: `runtime/lib.rs` ~1620, `control_plane.rs` ~1420
-  (deliberately unsplit — one cohesive provision pipeline; M13 landed `ProvisionPlan`/`deploy_gates()`, M12 shared-config-core still open),
-  `remote.rs` ~1110. Both wrappers are real `.py` files (`remote/wrapper.py`,
-  `deploy/wrapper.py` via `include_str!`).
-- The testkit duplicates the 4129-line proto + a 201-RPC server (its own `build_server`) —
-  acceptable for a dev crate, but heavy.
-
-### Cosmetic / mild
-- Workpad + workflow sprawl: ~10 `*-spec.md` files and ~8 one-shot `.claude/workflows/*.js` now
-  committed — process history, but clutter. Could prune the one-shot ones.
-- The `testkit`-feature `connect_at*` seam is a test-only hook living in shipped `app.rs`
-  (gated + documented, but still shipped surface).
-- `add-macro/src/proof.rs` is a small "kitchen-sink" module (the relocated config/secrets demos).
-- Local-only working notes (testing-strategy, ergonomics review, architecture-issues, data-user-flows,
-  examples-catalogue) live in the gitignored `docs/local/` — intentionally not committed.
+- Keep the mock server's protocol definitions synchronized with the
+  [vendored protocol](../crates/modal-rust-sdk/proto/SOURCE.toml).
+- Keep provisioning behavior consistent across run and deploy as shared
+  configuration moves into smaller modules. Test the build boundary
+  separately on each path.
+- Keep mock connection helpers behind the `testkit` feature.

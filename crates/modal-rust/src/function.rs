@@ -135,9 +135,8 @@ impl<'a> Function<'a> {
     /// in parallel. Each output decodes with the SAME semantics as
     /// [`Function::local`]/[`Function::remote`].
     ///
-    /// Mirrors Modal Python's `Function.map`. Fail-fast: the first remote failure
-    /// surfaces immediately. The FIRST map on a fresh App ensures the wrapper exists,
-    /// exactly as `.remote()`.
+    /// Rust handler errors are decoded in input order after collecting the
+    /// envelopes. A transport failure can stop collection earlier.
     ///
     /// # Errors
     /// - [`Error::NotConnected`] if the App was not connected.
@@ -173,17 +172,9 @@ impl<'a> Function<'a> {
         Err(Error::client_feature(".map()"))
     }
 
-    /// Fan-out where each input is UNPACKED from a tuple/sequence (the RUN path):
-    /// the map-family member for "spread each item into the call". Returns the N
-    /// typed outputs in INPUT ORDER, exactly like [`map`](Function::map).
-    ///
-    /// Mirrors Modal Python's `Function.starmap`, where each input item is unpacked
-    /// into the function's positional args. `modal-rust` functions take exactly ONE
-    /// named-object input (PARITY §6: multi-arg is reserved), so here each item `In`
-    /// IS that one input — you make it a tuple/sequence shape and the function
-    /// receives the unpacked whole. With that single-arg framing `starmap` and
-    /// [`map`](Function::map) share the wire path; `starmap` is the right name when
-    /// each input is naturally a tuple, and the seam for true multi-arg later.
+    /// Alias for [`map`](Function::map). Each item must supply the complete
+    /// serialized input. For a handler with several arguments use its generated
+    /// `Input` struct. Python-style positional tuple expansion is unsupported.
     ///
     /// # Errors
     /// Identical to [`map`](Function::map).
@@ -208,30 +199,15 @@ impl<'a> Function<'a> {
         Err(Error::client_feature(".starmap()"))
     }
 
-    /// Fan-out for SIDE EFFECTS (the RUN path): run the function over N inputs across
-    /// containers, WAIT for them all to finish, and DISCARD the outputs — returning
-    /// `()`. Use it to drive work whose result you do not need (writing to a Volume,
-    /// notifying a webhook, etc.).
-    ///
-    /// Mirrors Modal Python's `Function.for_each` (`map` with the outputs dropped,
-    /// parallel_map.py:1067). It is fail-fast like [`map`](Function::map): the first
-    /// remote failure surfaces immediately. Unlike [`spawn_map`](Function::spawn_map)
-    /// it BLOCKS until every input completes, so a returned `Ok(())` means all N ran.
-    /// The caller never names an output type.
-    ///
-    /// # Errors
-    /// Same as [`map`](Function::map), minus [`Error::Decode`]: outputs are decoded
-    /// into [`serde::de::IgnoredAny`] (the success/failure envelope status still
-    /// drives fail-fast, but the body is not interpreted).
+    /// Wait for [`map`](Function::map) and discard the returned values.
+    /// The caller never names an output type. Each envelope is still checked
+    /// for errors after collection.
     #[cfg(feature = "client")]
     pub async fn for_each<In, I>(&self, inputs: I) -> Result<()>
     where
         In: serde::Serialize,
         I: IntoIterator<Item = In>,
     {
-        // Drive the proven ordered-map collect, decoding each output into
-        // `IgnoredAny` so no `Out` type is needed; then drop the collected vec. The
-        // envelope's ok/err status is still honored per output (fail-fast).
         let _: Vec<serde::de::IgnoredAny> = self.map(inputs).await?;
         Ok(())
     }
@@ -246,17 +222,10 @@ impl<'a> Function<'a> {
         Err(Error::client_feature(".for_each()"))
     }
 
-    /// Fire-and-forget fan-out (the RUN path): enqueue N inputs under ONE map call
-    /// and return a [`FunctionCall`] handle for that call IMMEDIATELY, WITHOUT
-    /// waiting for any output. The fan-out runs on Modal regardless; results are not
-    /// collected here.
-    ///
-    /// Mirrors Modal Python's `Function.spawn_map` (parallel_map.py:1220): spawn
-    /// parallel execution and exit as soon as the inputs are created. It is the
-    /// map-family analogue of [`spawn`](Function::spawn) (one input → N inputs) and
-    /// the fire-and-forget counterpart of [`for_each`](Function::for_each) (which
-    /// blocks). The FIRST spawn_map on a fresh App ensures the wrapper exists, exactly
-    /// as `.remote()`.
+    /// Submit all inputs under one map call without waiting for results.
+    /// Python's `spawn_map` returns `None`. Rust returns a [`FunctionCall`]
+    /// whose `get` polls the first input only. Use [`map`](Function::map)
+    /// to collect all results.
     ///
     /// # Errors
     /// - [`Error::NotConnected`] if the App was not connected.
@@ -433,7 +402,7 @@ where
         Err(Error::client_feature(".map()"))
     }
 
-    /// Tuple-unpacking fan-out, sugar over
+    /// Map complete inputs via
     /// [`App::function(name).starmap`](Function::starmap). Like
     /// [`map`](TypedCall::map), this handle's own `input` is DISCARDED and the
     /// supplied iterator is run instead. Returns `Vec<Out>` in input order.

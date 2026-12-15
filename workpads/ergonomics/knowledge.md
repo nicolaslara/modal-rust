@@ -263,3 +263,124 @@ Evidence files: `crates/modal-rust-macros/src/lib.rs`,
 `app.add(20, 2).await?`) and then E3 (PyO3/maturin bridge) remain the optional
 next ergonomics steps; neither is started. The frozen seam already reserves what
 they need.
+
+## E4 documentation and interoperability review (2026-12-14)
+
+[Getting started](../../docs/getting-started.md) now separates a local test,
+an ephemeral invocation and a persistent deployment. The
+[reference](../../docs/reference.md) covers configuration and the
+[Python comparison](../../docs/PARITY.md) distinguishes accepted settings
+from working end-to-end behavior. Review feedback clarified that the two
+discovery paths share a cache key and that `spawn_map` returns a handle in
+Rust. Its `get` polls only index zero.
+
+Compared the public keyword names of `App.function` in the Python 1.7.0 wheel
+with the keys accepted by the [macro parser](../../crates/modal-rust-macros/src/args.rs).
+The 15 shared and 18 absent names in the tables matched both sets exactly.
+The denominator includes deprecated `max_inputs` and excludes the private
+`_experimental_restrict_output`. It does not measure overall feature parity.
+
+### Dispatch checks
+
+The [run adapter](../../crates/modal-rust/src/remote/wrapper.py) and
+[deploy adapter](../../crates/modal-rust/src/deploy/wrapper.py) each use
+a shared child. This local check preloads a real runner, bypasses remote
+compilation and disallows one-shot fallback. It pauses caller A just before
+the read, after its write has been flushed. Caller B then writes and reads.
+
+```bash
+cargo build --locked -p own-runner-bin --bin modal_runner
+python3 -B -I - <<'PY'
+import base64, json, os, runpy, subprocess, sys, threading
+from pathlib import Path
+
+os.environ.update(
+    MODAL_RUST_RUN_CONFIG_JSON_B64=base64.b64encode(b'{"package":"own-runner-bin"}').decode(),
+    MODAL_RUST_SERVE="1", MODAL_RUST_SNAPSHOT_PRIME="0",
+)
+def no_fallback(*args):
+    raise AssertionError("unexpected fallback")
+
+for mode in ("remote", "deploy"):
+    path = Path(f"crates/modal-rust/src/{mode}/wrapper.py")
+    handler = runpy.run_path(str(path))["handler"]
+    pause = path.read_text().splitlines().index("        line = proc.stdout.readline()") + 1
+    ready, resume = threading.Event(), threading.Event()
+
+    def trace(frame, event, arg):
+        if event == "line" and frame.f_code.co_filename == str(path) and frame.f_lineno == pause:
+            ready.set()
+            assert resume.wait(5)
+        return trace
+
+    results = {}
+    def call(key):
+        if key == "A":
+            sys.settrace(trace)
+        raw = handler("extract_metrics", json.dumps({"lines": ["INFO source=" + key]}))
+        results[key] = json.loads(raw)["value"]["busiest_source"]
+
+    with subprocess.Popen(["target/debug/modal_runner", "--serve"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+        handler.__globals__.update(_SERVE=child, _build=lambda env: None, _run_one_shot=no_fallback)
+        call("control")
+        assert results.pop("control") == "control"
+        first = threading.Thread(target=call, args=("A",))
+        first.start()
+        assert ready.wait(5)
+        call("B")
+        resume.set()
+        first.join(5)
+        child.stdin.close()
+        print(mode, results)
+PY
+```
+
+Both single-call controls passed. Both adapters printed `{'B': 'A', 'A': 'B'}`.
+The imposed ordering shows a possible failure. Its live frequency is unknown.
+Keep ordinary runner input concurrency at one until each exchange is isolated.
+
+```bash
+MODAL_RUST_SNAPSHOT_PRIME=0 python3 -B -I -c 'import runpy; runpy.run_path("crates/modal-rust/src/deploy/wrapper.py")["handler"]()'
+```
+
+The zero-argument call failed with `TypeError` for missing `entrypoint` and
+`input_json`. A schedule in a request does not establish timer dispatch.
+A Rust handler error is returned as response data, so retry metadata alone
+does not establish recovery either.
+
+### Foreign function interface (FFI) decision
+
+Keep the native Rust client and persistent runner as the default. Local calls
+already dispatch in process. The warm remote path reuses one child process
+and pays for a pipe exchange per input. The following tradeoffs are based on source review.
+No extension was built and no speedup was measured.
+
+| Option | Benefit | Cost |
+| --- | --- | --- |
+| Persistent runner | Ordinary executable, separate address space, stable error envelope | Pipe framing and copies. The shared stream must associate each reply with its caller. |
+| PyO3 extension loaded by the worker | Removes pipe traffic and gives each Python call a direct return value | Adds extension packaging and interpreter threading constraints. A native crash can kill the worker. Keeping the envelope preserves serialization, remote invocation and the build cost. |
+| C library loaded by Python | Direct dispatch with a small interface | Requires explicit buffer ownership and panic handling. Shares the worker process. |
+| Embed the Python SDK in the Rust client | Can reuse Python orchestration features | Adds a local Python runtime and async conversion. Leaves container dispatch unchanged. |
+
+First fix overlapping replies and timer handling. If dispatch is material,
+compare a warm `--serve` runner with an opt-in PyO3 extension using identical
+tiny and representative inputs. Record throughput and end-to-end latency at
+the 50th, 95th and 99th percentiles. Verify the five error kinds, panic
+recovery, snapshots and build placement before choosing a default.
+
+### Verification
+
+On macOS with Rust 1.100.0, `bash scripts/ci-gate.sh` passed formatting,
+both Clippy checks, tests (658 passed, 6 ignored) and whitespace checks.
+`SKIP_LIVE=1 bash scripts/check-examples.sh` passed 35 checks.
+Requiring a zero exit status exposed a panic in `custom_base` after it
+printed the expected image. Its assertion now uses the SDK's pinned Rust
+version. The example exited successfully with `--default-toolchain 1.100.0`.
+
+In an isolated Cargo project using the published 0.1.0-alpha.4 packages,
+`cargo test --lib` passed one test. `cargo test --test remote` compiled
+and ignored the opt-in test. `cargo install modal-rust-cli --version 0.1.0-alpha.4 --locked`
+and `modal-rust doctor --rust` passed. Checked 217 internal links across
+15 edited pages rendered on a private devbox. No live Modal calls, deployment
+or performance measurements were needed for this documentation review.

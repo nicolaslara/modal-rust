@@ -73,7 +73,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "base_image rides into the image dockerfile FROM line"
     );
     assert!(
-        rustup.contains("--default-toolchain stable"),
+        rustup.contains(&format!(
+            "--default-toolchain {}",
+            modal_rust::sdk::RUST_TOOLCHAIN_VERSION
+        )),
         "install_rust renders the rustup toolchain install"
     );
 

@@ -184,3 +184,15 @@ Evidence:
   the frozen envelope across the PyO3 boundary, or a recorded gap note.
 - `cargo fmt --check && cargo clippy --all-targets --all-features -- -D warnings
   && cargo test --workspace` (green) for the default build.
+
+## E4 - Document the Rust workflow and compare the Python SDK
+
+Status: completed (2026-12-14)
+
+- Test the README commands against the example crates and verify the first-run guide.
+- Check feature and behavior differences against a versioned Python client.
+- Assess the optional in-process bridge without changing the execution path.
+
+The [review notes](knowledge.md#e4-documentation-and-interoperability-review-2026-12-14)
+record the checks and the bridge recommendation. See the [dated sources](references.md#e4-documentation-review-2026-12-14)
+and [Python comparison](../../docs/PARITY.md).
