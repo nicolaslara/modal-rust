@@ -22,8 +22,28 @@ name to avoid updating someone else's deployment.
 
 Supply `--input` inline or as `@path/to/input.json`. Omitting it sends
 `{"a":40,"b":2}`, so pass `'{}'` explicitly for a zero-argument function.
-A file only changes how the CLI reads the input. Function payloads still
-travel inline.
+A file only changes how the CLI reads the input.
+
+## Function payloads
+
+In this checkout the client measures each encoded argument tuple, including
+the entrypoint and JSON string. It sends a blob ID when the tuple exceeds
+the function's inline limit. Exactly at the limit the bytes stay inline.
+
+| Call | Default inline limit per input |
+| --- | --- |
+| `run`, `call`, `.remote()`, `.map()`, `.starmap()`, `.for_each()` | 2 MiB |
+| `.spawn()`, `.spawn_map()` | 8 KiB |
+
+Function creation and lookup can override either limit. Asynchronous calls
+must meet both limits. A low-level client using a function ID it has never
+resolved uses the defaults. Uploads finish before submission, so `.spawn()`
+can take time to return a handle.
+
+The client downloads blob results before decoding them. Each payload must
+fit in memory. Uploads must fit in a single part. For larger datasets or
+repeated use, mount a Volume and pass the file path. Try the
+[3 MiB job](../examples/background-jobs#large-payloads) to check a round trip.
 
 ## Function discovery
 

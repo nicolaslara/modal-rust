@@ -33,10 +33,11 @@ serde_cbor = "0.11"            # MATCH modal-rs cbor.rs codec
 serde-pickle = "1.2"           # Dict/Queue value codec: Python-pickle interop (src/pickle.rs)
 toml = "1.2"                   # parse ~/.modal.toml
 base64 = "0.22"               # bake wrapper source into dockerfile_commands
+md-5 = "0.11"                 # Content-MD5 checksum for presigned blob uploads
 sha2 = "0.11"                 # content hashing for mounts/images
 walkdir = "2"                 # recursive local-dir walk with early directory pruning (mount upload)
 ignore = "0.4"                # ripgrep's gitignore engine: .modalignore/.gitignore/defaults resolution (mount upload)
-# HTTP PUT for large mount-file blobs. rustls only (no default features) so the
+# HTTP PUT/GET for mount and function blobs. rustls only (no default features) so the
 # no-CUDA CI box needs no system OpenSSL; tonic already pulls ring/rustls.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 # In-container channel: MODAL_SERVER_URL is `unix:/run/modal.sock` (a worker-local
@@ -50,6 +51,7 @@ tonic-prost-build = "0.14.9"
 protoc-bin-vendored = "3"
 
 [dev-dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 tokio = { version = "1.54", features = ["full", "test-util"] }
 serde_json = "1"
 # In-process Modal gRPC mock backend (dev/test-only; never shipped). Used by

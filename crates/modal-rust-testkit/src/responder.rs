@@ -64,6 +64,8 @@ pub(crate) struct Responses {
         Option<OverrideFn<gen::FunctionCreateRequest, gen::FunctionCreateResponse>>,
     pub(crate) on_function_get:
         Option<OverrideFn<gen::FunctionGetRequest, gen::FunctionGetResponse>>,
+    pub(crate) on_blob_create: Option<OverrideFn<gen::BlobCreateRequest, gen::BlobCreateResponse>>,
+    pub(crate) on_blob_get: Option<OverrideFn<gen::BlobGetRequest, gen::BlobGetResponse>>,
     pub(crate) on_function_map:
         Option<OverrideFn<gen::FunctionMapRequest, gen::FunctionMapResponse>>,
     pub(crate) on_function_get_outputs:

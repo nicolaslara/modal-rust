@@ -32,6 +32,7 @@ pub mod invoke;
 pub mod local_dir;
 mod map_retry;
 pub mod mount;
+pub(crate) mod payload;
 pub mod planning;
 pub mod queue;
 pub mod secret;

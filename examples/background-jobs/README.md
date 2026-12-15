@@ -25,6 +25,26 @@ needed for the offline path):
 cargo run -p example-background-jobs --bin background_jobs
 ```
 
+## Large payloads
+
+Pass `--large` to send a 3 MiB label through the same handler. The local
+run checks the full label and prints `local: job returned 3145728 label bytes`.
+
+```bash
+cargo run -p example-background-jobs --bin background_jobs -- --large
+```
+
+With Modal credentials, also spawn a job and compare its result with the
+local one. This starts a remote CPU function and may incur charges.
+
+```bash
+RUN_REMOTE=1 cargo run -p example-background-jobs --bin background_jobs -- --large
+```
+
+Look for `get:   job returned 3145728 label bytes`. The client uploads
+oversized inputs before returning the handle. It downloads blob results
+during `get`. See the [size limits](../../docs/reference.md#function-payloads).
+
 ## Prereqs
 
 Modal credentials configured (`modal token new`). Run `modal-rust doctor --rust`

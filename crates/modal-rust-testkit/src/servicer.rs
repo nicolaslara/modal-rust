@@ -183,11 +183,26 @@ impl ModalClient for MockServicer {
         request: Request<gen::BlobCreateRequest>,
     ) -> Result<Response<gen::BlobCreateResponse>, Status> {
         let req = request.into_inner();
-        self.log.push(RecordedRequest::BlobCreate(req));
+        self.log.push(RecordedRequest::BlobCreate(req.clone()));
+        if let Some(f) = &self.responses.on_blob_create {
+            return f(&req).map(Response::new);
+        }
         Ok(Response::new(gen::BlobCreateResponse {
             blob_id: "bl-1".to_string(),
             ..Default::default()
         }))
+    }
+
+    async fn blob_get(
+        &self,
+        request: Request<gen::BlobGetRequest>,
+    ) -> Result<Response<gen::BlobGetResponse>, Status> {
+        let req = request.into_inner();
+        self.log.push(RecordedRequest::BlobGet(req.clone()));
+        if let Some(f) = &self.responses.on_blob_get {
+            return f(&req).map(Response::new);
+        }
+        Err(Status::unimplemented("set on_blob_get for a download URL"))
     }
 
     /// Resolve (or create) a mount → an incrementing `mo-{n}` id. Covers the hosted
@@ -771,7 +786,6 @@ impl ModalClient for MockServicer {
     unary audit_log_plan(gen::AuditLogBucketsRequest) -> gen::AuditLogPlanResponse;
     unary audit_log_settings_get(gen::AuditLogSettingsGetRequest) -> gen::AuditLogSettingsGetResponse;
     unary auth_token_get(gen::AuthTokenGetRequest) -> gen::AuthTokenGetResponse;
-    unary blob_get(gen::BlobGetRequest) -> gen::BlobGetResponse;
     unary class_create(gen::ClassCreateRequest) -> gen::ClassCreateResponse;
     unary class_get(gen::ClassGetRequest) -> gen::ClassGetResponse;
     unary cli_command_suggest(gen::CliCommandSuggestRequest) -> gen::CliCommandSuggestResponse;

@@ -2,8 +2,7 @@
 
 Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
-large function payloads,
-streaming map results, remote cancellation or Sandboxes.
+multipart uploads, streaming map results, remote cancellation or Sandboxes.
 
 **Scope, 2026-12-14.** This compares the user-facing library and CLI in
 [`modal-rust` 0.1.0-alpha.4](../crates/modal-rust/Cargo.toml) with the
@@ -93,10 +92,14 @@ The period adapter is covered offline.
 
 ### Function payloads
 
-Python [offloads large inputs and downloads blob results](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_utils/function_utils.py).
-Rust sends inline arguments and rejects blob-backed results. Uploading source
-or a Volume uses a separate path. For large data, mount a Volume and pass a
-path or identifier. Rust uses the control plane for invocation and lacks
+This checkout follows [Python's input size check](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_utils/function_utils.py#L612-L624)
+for synchronous and asynchronous calls, including each map input. Both
+clients download blob-backed results. Rust buffers the bytes and supports
+single-part uploads. The published 0.1.0-alpha.4 release only supports
+inline function payloads. See [limits and defaults](reference.md#function-payloads)
+and the [public client tests](../crates/modal-rust-sdk/tests/mock_blob_payloads.rs).
+
+Rust uses the control plane for invocation and lacks
 Python's [input-plane attempt routing](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_functions.py#L353-L460).
 
 ## Function configuration

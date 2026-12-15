@@ -85,3 +85,16 @@ fn plain_fn_is_directly_callable() {
     .unwrap();
     assert_eq!(result.digest, EXPECTED_DIGEST);
 }
+
+#[test]
+fn large_payload_example_checks_the_entire_label_and_prints_only_its_size() {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_background_jobs"))
+        .env_remove("RUN_REMOTE")
+        .arg("--large")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("local: job returned 3145728 label bytes"));
+    assert!(stdout.len() < 1024);
+}

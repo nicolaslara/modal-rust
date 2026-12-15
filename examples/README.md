@@ -168,7 +168,8 @@ cargo run -p example-fan-out-map --bin fan_out_map   # offline tour
 
 Fire-and-forget with `.spawn()`: enqueue a job, get a handle immediately, do
 other work, then collect with `.get(timeout)`. Contrasts with `.remote()`, which
-blocks until the result is ready.
+blocks until the result is ready. Use [`--large`](background-jobs#large-payloads)
+to try a 3 MiB argument and result.
 
 ```bash
 cd examples/background-jobs

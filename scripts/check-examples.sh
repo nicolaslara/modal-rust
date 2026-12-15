@@ -200,6 +200,8 @@ run "fan-out-map: local fan-out (results in input order)" 'intro -> 8 words, 1 m
 # job in-process (the deterministic result a spawned run converges to)
 run "background-jobs: local job (result a spawn converges to)" "job 'nightly-report' done -> 250000 rounds, digest 17267777379177717202" \
   "cargo run -q -p example-background-jobs --bin background_jobs"
+run "background-jobs: large payload" "local: job returned 3145728 label bytes" \
+  "cargo run -p example-background-jobs --bin background_jobs -- --large"
 
 # spawn-map-foreach — the rest of the map family: side-effect maps (.for_each, waits
 # + discards) and fire-and-forget fan-out (.spawn_map). OFFLINE runs the local mirror
