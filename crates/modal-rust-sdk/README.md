@@ -131,7 +131,11 @@ with bounded buffering and backpressure.
 
 ## Remaining platform gaps
 
-The typed surface does not yet cover Sandboxes, native parameterized class
+[Sandbox](src/ops/sandbox.rs) supports one initial command, lookup by ID,
+polling, waiting, bounded log reads and termination. Interactive execution
+and persistent Sandboxes remain open.
+
+The typed surface does not yet cover native parameterized class
 binding, network file systems, cloud-bucket mounts, proxies, tunnels, or clustered
 functions. General function/app logs, metrics, statistics, call graphs, and live
 autoscaler updates are also absent.

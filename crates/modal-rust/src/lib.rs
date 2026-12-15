@@ -152,6 +152,8 @@ pub(crate) mod volume;
 pub use app::App;
 #[cfg(feature = "client")]
 pub use deploy::{DeployConfig, DeployedApp, DEFAULT_DEPLOY_APP};
+#[cfg(feature = "client")]
+pub use modal_rust_sdk::{Sandbox, SandboxExit};
 // Typed Dict/Queue handles — client-gated like `App::connect` (they ARE the
 // control plane; there is no light-path surface for them).
 #[cfg(feature = "client")]

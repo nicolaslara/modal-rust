@@ -73,7 +73,7 @@ See the [Python comparison](PARITY.md) for what works today.
 - **Storage.** Add ephemeral Dict and Queue lifetimes, non-destructive
   Queue iteration and configurable waits for full queues. Support Volume
   directory listing, file copy and rename. See [current storage operations](reference.md#storage-and-credentials).
-- **Sandboxes.** Consider a typed client for isolated command execution.
+- **Sandboxes.** Extend the [initial command](../examples/sandbox-command) with interactive execution, streaming input and filesystem access.
 
 ### Build path and architecture
 

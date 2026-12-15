@@ -2,7 +2,7 @@
 
 Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
-multipart uploads or Sandboxes.
+multipart uploads or interactive Sandboxes.
 
 **Scope, 2026-12-14.** This compares the user-facing library and CLI in
 [`modal-rust` 0.1.0-alpha.4](../crates/modal-rust/Cargo.toml) with the
@@ -150,7 +150,8 @@ See the [configuration reference](reference.md) for units and CLI overrides.
 | [Volume](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/volume.py) | [V2 Volume](../crates/modal-rust/src/volume.rs) uploads files and directories. Download a whole file with `read_file` or stream to an asynchronous writer with `read_file_into`. | No high-level listing, commit/reload, rename, copy or delete. The low-level client can delete a Volume by id. |
 | [Dict](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/dict.py) | [Named Dict](../crates/modal-rust/src/dict.rs) with string keys, batch update, streaming keys/values/items, get, put, put-if-absent, pop, contains, length, clear and delete. | No ephemeral lifecycle. |
 | [Queue](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/queue.py) | [Named Queue](../crates/modal-rust/src/queue.rs) with partitions, expiry, single and batch put/get, length, clear and delete. | No non-destructive iteration, ephemeral lifecycle or configurable wait when full. |
-| [Sandboxes](https://modal.com/docs/sdk/py/latest/Sandbox) and platform management | CLI covers `doctor`, `run`, `deploy`, `call` and `volume put`. | No typed Sandbox, Cluster, tunnel, proxy, app administration, log tail, metrics or call graph support. |
+| [Sandbox](https://modal.com/docs/sdk/py/latest/Sandbox) | [Launch an initial command](../examples/sandbox-command), attach by ID, poll, wait, read stdout and stderr, request termination. | No interactive `exec`, input stream, snapshot, persistent Sandbox or filesystem interface. |
+| Platform management | CLI covers `doctor`, `run`, `deploy`, `call` and `volume put`. | No typed Cluster, tunnel, proxy, app administration, log tail, metrics or call graph support. |
 
 Python `from_name` defaults to lookup for Dict, Queue and Volume. Rust
 `from_name` **creates missing objects**. Use `lookup` to require an existing object.

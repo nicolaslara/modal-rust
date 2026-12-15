@@ -97,6 +97,66 @@ fn decode_input_json(args_bytes: &[u8]) -> String {
 impl ModalClient for MockServicer {
     // ---------- HAND-WRITTEN: the RPCs the SDK calls on deploy/call/remote ----------
 
+    async fn sandbox_create(
+        &self,
+        req: Request<gen::SandboxCreateRequest>,
+    ) -> Result<Response<gen::SandboxCreateResponse>, Status> {
+        self.log
+            .push(RecordedRequest::SandboxCreate(req.into_inner()));
+        Ok(Response::new(gen::SandboxCreateResponse {
+            sandbox_id: "sb-1".into(),
+            ..Default::default()
+        }))
+    }
+
+    async fn sandbox_wait(
+        &self,
+        req: Request<gen::SandboxWaitRequest>,
+    ) -> Result<Response<gen::SandboxWaitResponse>, Status> {
+        let req = req.into_inner();
+        self.log.push(RecordedRequest::SandboxWait(req.clone()));
+        if let Some(respond) = &self.responses.on_sandbox_wait {
+            return respond(&req).map(Response::new);
+        }
+        Ok(Response::new(gen::SandboxWaitResponse {
+            result: Some(gen::GenericResult {
+                status: gen::generic_result::GenericStatus::Success as i32,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }))
+    }
+
+    async fn sandbox_terminate(
+        &self,
+        req: Request<gen::SandboxTerminateRequest>,
+    ) -> Result<Response<gen::SandboxTerminateResponse>, Status> {
+        self.log
+            .push(RecordedRequest::SandboxTerminate(req.into_inner()));
+        Ok(Response::new(Default::default()))
+    }
+
+    type SandboxGetLogsStream =
+        tokio_stream::Iter<std::vec::IntoIter<Result<gen::TaskLogsBatch, Status>>>;
+
+    async fn sandbox_get_logs(
+        &self,
+        req: Request<gen::SandboxGetLogsRequest>,
+    ) -> Result<Response<Self::SandboxGetLogsStream>, Status> {
+        let req = req.into_inner();
+        self.log.push(RecordedRequest::SandboxGetLogs(req.clone()));
+        let batches = if let Some(respond) = &self.responses.on_sandbox_logs {
+            respond(&req)?
+        } else {
+            vec![gen::TaskLogsBatch {
+                eof: true,
+                ..Default::default()
+            }]
+        };
+        let items: Vec<_> = batches.into_iter().map(Ok).collect();
+        Ok(Response::new(tokio_stream::iter(items)))
+    }
+
     /// `from_config` issues a `ClientHello` on connect — must succeed for the dial
     /// to complete. Recorded as a presence marker.
     async fn client_hello(
@@ -953,7 +1013,6 @@ impl ModalClient for MockServicer {
     unary queue_list(gen::QueueListRequest) -> gen::QueueListResponse;
     unary queue_next_items(gen::QueueNextItemsRequest) -> gen::QueueNextItemsResponse;
     unary sandbox_container_create_v2(gen::SandboxContainerCreateV2Request) -> gen::SandboxContainerCreateV2Response;
-    unary sandbox_create(gen::SandboxCreateRequest) -> gen::SandboxCreateResponse;
     unary sandbox_create_connect_token(gen::SandboxCreateConnectTokenRequest) -> gen::SandboxCreateConnectTokenResponse;
     unary sandbox_create_connect_token_v2(gen::SandboxCreateConnectTokenRequest) -> gen::SandboxCreateConnectTokenResponse;
     unary sandbox_create_v2(gen::SandboxCreateV2Request) -> gen::SandboxCreateV2Response;
@@ -989,11 +1048,9 @@ impl ModalClient for MockServicer {
     unary sandbox_tags_get_v2(gen::SandboxTagsGetRequest) -> gen::SandboxTagsGetResponse;
     unary sandbox_tags_set(gen::SandboxTagsSetRequest) -> ();
     unary sandbox_tags_set_v2(gen::SandboxTagsSetRequest) -> ();
-    unary sandbox_terminate(gen::SandboxTerminateRequest) -> gen::SandboxTerminateResponse;
     unary sandbox_terminate_v2(gen::SandboxTerminateRequest) -> gen::SandboxTerminateResponse;
-    unary sandbox_wait(gen::SandboxWaitRequest) -> gen::SandboxWaitResponse;
-    unary sandbox_wait_until_ready(gen::SandboxWaitUntilReadyRequest) -> gen::SandboxWaitUntilReadyResponse;
     unary sandbox_wait_v2(gen::SandboxWaitRequest) -> gen::SandboxWaitResponse;
+    unary sandbox_wait_until_ready(gen::SandboxWaitUntilReadyRequest) -> gen::SandboxWaitUntilReadyResponse;
     unary secret_delete(gen::SecretDeleteRequest) -> ();
     unary secret_get_info(gen::SecretGetInfoRequest) -> gen::SecretGetInfoResponse;
     unary secret_list(gen::SecretListRequest) -> gen::SecretListResponse;
@@ -1065,7 +1122,6 @@ impl ModalClient for MockServicer {
     stream container_exec_get_output[ContainerExecGetOutputStream](gen::ContainerExecGetOutputRequest) -> gen::RuntimeOutputBatch;
     stream function_call_get_data_in[FunctionCallGetDataInStream](gen::FunctionCallGetDataRequest) -> gen::DataChunk;
     stream function_call_get_data_out[FunctionCallGetDataOutStream](gen::FunctionCallGetDataRequest) -> gen::DataChunk;
-    stream sandbox_get_logs[SandboxGetLogsStream](gen::SandboxGetLogsRequest) -> gen::TaskLogsBatch;
     stream shared_volume_list_files_stream[SharedVolumeListFilesStreamStream](gen::SharedVolumeListFilesRequest) -> gen::SharedVolumeListFilesResponse;
     stream volume_list_files[VolumeListFilesStream](gen::VolumeListFilesRequest) -> gen::VolumeListFilesResponse;
     stream volume_list_files2[VolumeListFiles2Stream](gen::VolumeListFiles2Request) -> gen::VolumeListFiles2Response;

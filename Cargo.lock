@@ -2119,6 +2119,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "example-sandbox-command"
+version = "0.0.0"
+dependencies = [
+ "modal-rust",
+ "tokio",
+]
+
+[[package]]
 name = "example-scheduled-job"
 version = "0.0.0"
 dependencies = [

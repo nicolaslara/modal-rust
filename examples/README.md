@@ -52,6 +52,7 @@ for limitations on concurrent inputs, retries and schedules.
 | [stateful-class](#stateful-class) | `#[cls]` load-once-serve-many | `modal-rust run` |
 | [snapshot-class](#snapshot-class) | `#[cls(enable_memory_snapshot)]` | `modal-rust deploy` |
 | [web-endpoint](#web-endpoint) | `#[endpoint]` HTTP function | `modal-rust deploy` + `curl` |
+| [sandbox-command](sandbox-command) | Run one command and read bounded output | `cargo run -p example-sandbox-command --bin sandbox_command` |
 | [custom-base](#custom-base) | choose RUN base image / install Rust | `modal-rust run` |
 | [pip-apt-image](#pip-apt-image) | `apt`/`pip`/`run` image steps | `modal-rust run` |
 | [deploy-and-call](#deploy-and-call) | the run-vs-deploy build boundary | `modal-rust deploy` + `call` |

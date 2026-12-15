@@ -153,6 +153,30 @@ impl MockModalBuilder {
         self
     }
 
+    /// Control Sandbox status transitions, including a pending long poll.
+    pub fn on_sandbox_wait<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&gen::SandboxWaitRequest) -> Result<gen::SandboxWaitResponse, Status>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.responses.on_sandbox_wait = Some(boxed(f));
+        self
+    }
+
+    /// Return a finite page of log batches for each stream request.
+    pub fn on_sandbox_logs<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&gen::SandboxGetLogsRequest) -> Result<Vec<gen::TaskLogsBatch>, Status>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.responses.on_sandbox_logs = Some(boxed(f));
+        self
+    }
+
     /// ESCAPE HATCH: steer `function_get` (the DEPLOYED `call` lookup).
     pub fn on_function_get<F>(mut self, f: F) -> Self
     where
