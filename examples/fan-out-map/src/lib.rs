@@ -1,24 +1,9 @@
-//! `examples/fan-out-map` — embarrassingly-parallel scale-out with `.map()`.
+//! Analyze independent documents locally or on Modal.
 //!
-//! Teaching ONE concept: a SINGLE `#[modal_rust::function]` mapped over N
-//! independent inputs. The per-record work here is reading-time analysis of a
-//! document — each record is self-contained, so the inputs share nothing and can
-//! run in any order across many containers. That is the textbook
-//! "embarrassingly parallel" shape, and `.map([..])` is how you scale it out:
-//!
-//! ```text
-//! app.analyze(..).map([doc0, doc1, doc2, ..]).await   // N inputs, N containers
-//!     -> vec![out0, out1, out2, ..]                    // results in INPUT ORDER
-//! ```
-//!
-//! `.map(..)` runs the supplied inputs and returns `Vec<Out>` in input order (Modal
-//! tags each output with its input ordinal and the SDK reassembles by ordinal), so
-//! item `k` of the result is always the analysis of input `k`.
-//!
-//! The companion `src/bin/fan_out_map.rs` is the runnable tour: the OFFLINE default
-//! maps the real handler in-process over the inputs (the local fan-out, results in
-//! input order); the live `.map([..])` shape compiles always and runs only with
-//! Modal credentials. `src/bin/modal_runner.rs` is the one-line runner.
+//! `app.function("analyze").map(docs).await` sends a batch and collects
+//! readings in input order. The `--stream` option on the driver uses
+//! `map_stream` to handle each indexed result as soon as it arrives.
+//! See `src/bin/fan_out_map.rs` for both forms.
 
 use modal_rust::function;
 use serde::{Deserialize, Serialize};

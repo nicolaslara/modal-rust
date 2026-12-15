@@ -197,6 +197,7 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 | --- | --- |
 | Build my first app | [Getting started](docs/getting-started.md) |
 | Configure resources, images, caching or storage | [Command and configuration reference](docs/reference.md) |
+| Handle results as they arrive, with a limit on active calls | [Streaming maps in this checkout](docs/reference.md#streaming-maps) |
 | Port a Python workload | [Python SDK comparison](docs/PARITY.md) |
 | Explore GPU workloads, fan-out and data sharing | [Example index](examples/README.md) |
 | Understand the runner and client | [Execution model](docs/reference.md#execution-model) and [Rust SDK](crates/modal-rust-sdk/README.md) |

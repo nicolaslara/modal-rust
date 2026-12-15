@@ -59,8 +59,10 @@ for the offline checks.
 
 See the [Python comparison](PARITY.md) for what works today.
 
-- **Invocation.** Support multipart uploads, streaming maps
-  and explicit error handling per input.
+- **Invocation.** Support multipart uploads. The
+  [streaming map](reference.md#streaming-maps) limits independent calls and
+  yields an indexed result per input. Explore incremental submission under
+  one map call while preserving the [ordering and backpressure tests](../crates/modal-rust/tests/map_stream.rs).
 - **Resources.** Support separate requests and limits for `cpu` and `memory`.
   Add a way to import a local environment file as a secret.
 - **Classes.** Add class parameters and a teardown hook. Split CPU snapshot

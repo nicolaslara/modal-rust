@@ -13,6 +13,11 @@ Python CLI locally. See the SDK's
 [known invocation limits](../modal-rust-sdk/README.md#known-invocation-limits)
 for concurrency, handler errors, payload sizes, and retry/cancellation behavior.
 
+This checkout also provides [`.map_stream()`](../../docs/reference.md#streaming-maps)
+with the `client` feature. Set a limit on independent calls and choose input
+or completion order. Each result carries its input index, including failures.
+Use `.map()` to submit one batch and collect the full vector.
+
 ## Install
 
 This is a **pre-release**, so pin the version explicitly — `cargo add` skips

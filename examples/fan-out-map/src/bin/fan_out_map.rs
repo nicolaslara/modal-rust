@@ -1,27 +1,9 @@
-//! Fan-out over N inputs with `.map()`.
-//!
-//! The single `#[modal_rust::function] fn analyze(doc)` from this crate's `lib.rs`
-//! is run over a BATCH of documents. Because each call depends only on its own
-//! input, the batch is embarrassingly parallel — the canonical `.map()` workload:
-//!
-//! - OFFLINE (default): the local fan-out. `app.function("analyze").local(doc)?` runs
-//!   the real handler in-process for each input, IN INPUT ORDER — zero Modal, zero
-//!   network.
-//! - LIVE (`RUN_REMOTE=1` + Modal credentials):
-//!   `app.function("analyze").map(docs).await?` enqueues all N inputs under one map
-//!   call and runs them across containers in parallel, returning `Vec<Reading>` in
-//!   the SAME input order.
-//!
-//! Both shapes return results in input order, so result item `k` is always the
-//! analysis of input `k` — the offline run proves that ordering locally and the live
-//! run preserves it across the fan-out.
-//!
-//! Because the per-record input is one of your own structs (`Document`), the call
-//! site names the entrypoint and hands it that struct directly — the same string-keyed
-//! `app.function("analyze")` handle drives every shape.
+//! Analyze a batch locally. With `RUN_REMOTE=1`, compare those results
+//! with one remote `.map()` batch or a bounded `.map_stream()` using
+//! `--stream`. Each document is independent and can finish in any order.
 
 use example_fan_out_map::{Document, Reading};
-use modal_rust::App;
+use modal_rust::{App, MapOrder};
 
 /// The batch to fan out over — three independent documents. Order matters only in
 /// that the result comes back aligned to it.
@@ -71,17 +53,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "the local fan-out must return results in input order",
     );
 
-    // ----- LIVE: `.map([..])` — fan out across containers (credential-gated) -------
-    //
-    // This hits real Modal, so it only runs when explicitly enabled. The code is
-    // always compiled (it is the genuine API), it is just not executed by default.
     if std::env::var("RUN_REMOTE").as_deref() == Ok("1") {
-        run_live_map(docs, &local).await?;
+        let app = App::connect("modal-rust-fan-out-map").await?;
+        if std::env::args().skip(1).any(|arg| arg == "--stream") {
+            run_live_stream(&app, docs, &local).await?;
+        } else {
+            run_live_map(&app, docs, &local).await?;
+        }
     } else {
-        println!(
-            "(skipping live .map([..]) — set RUN_REMOTE=1 with Modal credentials to \
-             fan out across containers)"
-        );
+        println!("Set RUN_REMOTE=1 with Modal credentials to run the remote comparison.");
     }
 
     Ok(())
@@ -93,11 +73,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// `.map(..)` shape. We assert the remote results equal the local ones — identical
 /// values, identical input order.
 async fn run_live_map(
+    app: &App,
     docs: Vec<Document>,
     expected: &[Reading],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let app = App::connect("modal-rust-fan-out-map").await?;
-
     // `.map(docs)` enqueues all N inputs under one map call and returns `Vec<Reading>`
     // in input order. Each item is the function's wire input — here, your own
     // `Document` struct.
@@ -115,5 +94,33 @@ async fn run_live_map(
         "remote .map results must match the local fan-out"
     );
 
+    Ok(())
+}
+
+/// Handle results as they arrive. Input indices let us check each result
+/// without accumulating a second vector of readings.
+async fn run_live_stream(
+    app: &App,
+    docs: Vec<Document>,
+    expected: &[Reading],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut results =
+        app.function("analyze")
+            .map_stream::<_, Reading, _>(docs, 2, MapOrder::Completion)?;
+    let mut successes = 0;
+    while let Some((index, result)) = results.next().await {
+        match result {
+            Ok(reading) => {
+                assert_eq!(reading, expected[index]);
+                println!("input {index} -> {} words", reading.words);
+                successes += 1;
+            }
+            Err(err) => eprintln!("input {index} failed: {err}"),
+        }
+    }
+    if successes != expected.len() {
+        return Err("some documents failed".into());
+    }
+    println!("streamed {successes} documents");
     Ok(())
 }
