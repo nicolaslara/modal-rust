@@ -494,6 +494,12 @@ pub(crate) fn build_cls_method(
 
     let method_over = parse_decorator_config(over_tokens, HandlerKind::Cls)?;
     let config = class_config.merge_over(&method_over);
+    if config.schedule.is_some() && !params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &method.sig.inputs,
+            "scheduled methods must take only &self. Set the schedule on a zero-argument method",
+        ));
+    }
 
     Ok(ClsMethod {
         ident,

@@ -144,16 +144,35 @@ impl Boundary {
                         Error::config("RUN provision requires exactly one entrypoint".to_string())
                     })
             }
-            SourceDelivery::DeployContext => Ok(ProvisionPlan::Many),
+            SourceDelivery::DeployContext => {
+                // Supplied manifests and manual registrations bypass the macro checks.
+                for ep in entrypoints
+                    .iter()
+                    .filter(|ep| ep.options.schedule.is_some())
+                {
+                    if ep.options.webhook_method.is_some() || ep.options.web_server_port.is_some() {
+                        return Err(Error::config(format!(
+                            "cannot schedule web entrypoint {:?}",
+                            ep.name
+                        )));
+                    }
+                    // A scheduled name is also an argument to the image's input check.
+                    if crate::remote::sanitize_object_tag(&ep.name) != ep.name {
+                        return Err(Error::config(format!(
+                            "scheduled entrypoint {:?} requires a nonempty name using ASCII letters, digits, dots, underscores or hyphens", ep.name
+                        )));
+                    }
+                }
+                Ok(ProvisionPlan::Many)
+            }
         }
     }
 }
 
-/// The DEPLOY-only IMAGE gates, computed PURELY from the entrypoints. Kept next to
-/// [`DEPLOY_BOUNDARY`] so each new deploy-only feature lands its gate HERE — not as
-/// another inline block inside [`provision`]'s image arm. Both gates are opt-in, so
-/// an undecorated deploy renders byte-identically (the off-path guarantee).
+/// Deployment features baked into the shared image.
+#[derive(Default)]
 struct DeployGates<'a> {
+    scheduled_entrypoints: Vec<&'a str>,
     /// Bake `ENV MODAL_RUST_SNAPSHOT_PRIME=1` into the top layer: `true` only when
     /// ANY deployed entrypoint opted into `enable_memory_snapshot` (§9).
     bake_snapshot_prime: bool,
@@ -169,6 +188,11 @@ struct DeployGates<'a> {
 
 fn deploy_gates(entrypoints: &[Entrypoint]) -> DeployGates<'_> {
     DeployGates {
+        scheduled_entrypoints: entrypoints
+            .iter()
+            .filter(|ep| ep.options.schedule.is_some())
+            .map(|ep| ep.name.as_str())
+            .collect(),
         bake_snapshot_prime: entrypoints
             .iter()
             .any(|ep| ep.options.enable_memory_snapshot),
@@ -350,31 +374,24 @@ fn deploy_runner_build_command(package: &str) -> String {
 /// then runs `cargo build --release` + `cp`/bake of `/app/modal_runner`. cargo runs
 /// AT image-build time; the deployed runtime never repeats it. Pure (no I/O).
 ///
-/// `bake_snapshot_prime` bakes `ENV MODAL_RUST_SNAPSHOT_PRIME=1` (next to the existing
-/// `RUST_BACKTRACE` ENV) so the deploy wrapper's import-time prime block (deploy.rs §6)
-/// fires before Modal's snapshot point. It is `true` only when ANY deployed entrypoint
-/// opted into `enable_memory_snapshot`; when `false` the layer renders byte-identically
-/// to a non-snapshot deploy (the off-path forward-safety guarantee).
-///
-/// `endpoint_entrypoints` (web endpoints §4) are the deployed entrypoints that declared
-/// `webhook_method`: the baked wrapper module becomes [`baked_deploy_wrapper_src`] —
-/// the static source plus one generated `web_<sanitized> = _make_web_handler("<ep>")`
-/// adapter line per endpoint, the FILE-mode `implementation_name` target. Empty ⇒ the
-/// plain static wrapper source, byte-identical (the same off-path guarantee).
-pub(crate) fn build_deploy_top_layer_spec(
+/// Generate each scheduled or web callable in the same image as the runner.
+/// Snapshot settings apply to the shared container at import time.
+fn build_deploy_top_layer_spec(
     base_image_id: &str,
     source_mount_id: &str,
     package: &str,
-    bake_snapshot_prime: bool,
+    gates: &DeployGates<'_>,
     bake_snapshot_best_effort: bool,
-    endpoint_entrypoints: &[&str],
-    web_server_entrypoints: &[(&str, u16)],
 ) -> ImageSpec {
     let mut spec = ImageSpec::from_registry(String::new()) // FROM replaced by `FROM base`.
         .with_base_image(base_image_id)
         .with_wrapper_module(
             DEPLOY_WRAPPER_MODULE,
-            baked_deploy_wrapper_src(endpoint_entrypoints, web_server_entrypoints),
+            baked_deploy_wrapper_src(
+                &gates.endpoint_entrypoints,
+                &gates.web_server_entrypoints,
+                &gates.scheduled_entrypoints,
+            ),
         )
         .with_context_mount(source_mount_id)
         // Context root → /, so the /app/src-prefixed tree lands at /app/src.
@@ -387,9 +404,16 @@ pub(crate) fn build_deploy_top_layer_spec(
              && chmod +x {DEPLOY_RUNNER}"
         ))
         .with_command("ENV RUST_BACKTRACE=1");
+    // Check the actual binary before publishing. A stale manifest can name a
+    // handler that requires fields even when the source has no schedule attribute.
+    for name in &gates.scheduled_entrypoints {
+        spec = spec.with_command(format!(
+            "RUN {DEPLOY_RUNNER} --check-input --entrypoint '{name}' --input-json '{{}}'"
+        ));
+    }
     // Snapshot prime is opt-in: only baked when a deployed entrypoint enabled memory
     // snapshot, so the default deploy image is byte-identical (no extra ENV layer).
-    if bake_snapshot_prime {
+    if gates.bake_snapshot_prime {
         spec = spec.with_command(format!("ENV {}=1", crate::env::SNAPSHOT_PRIME));
         // STRICT by default: a failed prime FAILS the container init loudly (a hidden
         // perf cliff otherwise). The operator opts into degrade-to-lazy explicitly
@@ -492,6 +516,10 @@ fn build_function_spec(
     let is_web_server = webhook
         .as_ref()
         .is_some_and(|w| w.web_server_port.is_some());
+    let schedule = match boundary.app_state {
+        AppState::Deployed => ep.options.schedule.as_deref(),
+        AppState::Ephemeral => None,
+    };
     let (module, callable, mount_ids) = match boundary.source_delivery {
         SourceDelivery::RunMount => (
             WRAPPER_MODULE,
@@ -500,20 +528,14 @@ fn build_function_spec(
         ),
         // DEPLOY attaches the CLIENT mount ONLY (no source mount).
         SourceDelivery::DeployContext => {
-            // A web-exposed entrypoint's FILE-mode callable is its PER-ENTRYPOINT adapter
-            // (generated into the baked deploy wrapper) instead of the shared `handler`
-            // dispatch:
-            // - ENDPOINT (FUNCTION webhook): `web_<sanitized>` — Modal introspects the
-            //   callable's `(request)` signature, so each endpoint needs its own adapter.
-            // - WEB_SERVER (raw port proxy): `web_server_<sanitized>` — invoked ONCE at
-            //   container start to `Popen` the `--web-server --port` runner, then return.
-            // The object TAG below stays the entrypoint name, so the typed
-            // FunctionGet-by-tag path resolves the SAME function. Non-web entrypoints
-            // (webhook None) keep the shared dispatch — byte-identical.
+            // Web and scheduled calls arrive without the Rust client's dispatch
+            // arguments. Bind the entrypoint in the callable and keep its object tag.
             let callable = if is_web_server {
                 crate::remote::web_server_attr(&ep.name)
             } else if webhook.is_some() {
                 crate::remote::web_endpoint_attr(&ep.name)
+            } else if schedule.is_some() {
+                crate::deploy::scheduled_attr(&ep.name)
             } else {
                 DEPLOY_WRAPPER_CALLABLE.to_string()
             };
@@ -542,10 +564,7 @@ fn build_function_spec(
             ep.options.max_concurrent_inputs,
             ep.options.target_concurrent_inputs,
         )?
-        // schedule rides into Function.schedule (Cron/Period). `None` leaves the field
-        // unset, so an unset decorator is byte-identical; a malformed spec is rejected
-        // up front (mirrors `with_gpu`).
-        .with_schedule(ep.options.schedule.as_deref())?
+        .with_schedule(schedule)?
         // autoscaling rides into Function.autoscaler_settings (+ the legacy mirror
         // fields). An all-`None` autoscaler emits nothing, so an unset decorator is
         // byte-identical; invalid bounds (max < min, scaledown_window == 0) are
@@ -865,19 +884,12 @@ pub(crate) async fn provision<C: ControlPlane>(
             // only; the live impl ignores it), else 1 — preserving the historical
             // off-path ordinal sequence.
             let top_layer_ordinal = if top_base == base_image_id { 1 } else { 2 };
-            // The deploy-only image gates (snapshot prime ENV, endpoint adapter
-            // lines), computed purely by [`deploy_gates`] next to [`DEPLOY_BOUNDARY`].
-            // Reached only on the DEPLOY boundary, so the deploy app_state is implied;
-            // both gates off ⇒ byte-identical image (the off-path guarantee).
-            let gates = deploy_gates(inputs.entrypoints);
             let top_spec = build_deploy_top_layer_spec(
                 &top_base,
                 &source_mount_id,
                 inputs.source.package,
-                gates.bake_snapshot_prime,
+                &deploy_gates(inputs.entrypoints),
                 inputs.snapshot_best_effort,
-                &gates.endpoint_entrypoints,
-                &gates.web_server_entrypoints,
             );
             cp.ensure_image(&app_id, &top_spec, top_layer_ordinal)
                 .await?
@@ -1302,10 +1314,8 @@ mod tests {
             "im-layer1",
             "mo-deploy-src",
             "example-add",
+            &DeployGates::default(),
             false,
-            false,
-            &[],
-            &[],
         );
         assert_eq!(spec.base_image_id.as_deref(), Some("im-layer1"));
         assert_eq!(spec.context_mount_id.as_deref(), Some("mo-deploy-src"));
@@ -1340,10 +1350,11 @@ mod tests {
             "im-layer1",
             "mo-deploy-src",
             "example-add",
-            true,
+            &DeployGates {
+                bake_snapshot_prime: true,
+                ..Default::default()
+            },
             false,
-            &[],
-            &[],
         );
         assert!(
             spec.extra_commands
@@ -1376,10 +1387,11 @@ mod tests {
             "im-layer1",
             "mo-deploy-src",
             "example-add",
+            &DeployGates {
+                bake_snapshot_prime: true,
+                ..Default::default()
+            },
             true,
-            true,
-            &[],
-            &[],
         );
         assert!(spec
             .extra_commands
@@ -1394,10 +1406,8 @@ mod tests {
             "im-layer1",
             "mo-deploy-src",
             "example-add",
-            false,
+            &DeployGates::default(),
             true,
-            &[],
-            &[],
         );
         assert!(!spec
             .extra_commands
@@ -1414,10 +1424,8 @@ mod tests {
             "im-layer1",
             "mo-deploy-src",
             "example-add",
+            &DeployGates::default(),
             false,
-            false,
-            &[],
-            &[],
         );
         assert_eq!(spec.wrapper_modules.len(), 1);
         let (module, src) = &spec.wrapper_modules[0];
@@ -1439,10 +1447,11 @@ mod tests {
             "im-layer1",
             "mo-deploy-src",
             "example-add",
+            &DeployGates {
+                endpoint_entrypoints: vec!["predict", "my-fn.v2"],
+                ..Default::default()
+            },
             false,
-            false,
-            &["predict", "my-fn.v2"],
-            &[],
         );
         let (module, src) = &spec.wrapper_modules[0];
         assert_eq!(module, DEPLOY_WRAPPER_MODULE);
@@ -1458,6 +1467,99 @@ mod tests {
         // The attr is sanitized to a Python identifier (dots/dashes -> `_`) while the
         // handler arg keeps the RAW entrypoint name (the dispatch key).
         assert!(src.contains("\nweb_my_fn_v2 = _make_web_handler(\"my-fn.v2\")\n"));
+    }
+
+    fn timer(name: &str) -> Entrypoint {
+        Entrypoint {
+            name: name.into(),
+            options: FunctionOptions {
+                schedule: Some("period:minutes=5".into()),
+                ..Default::default()
+            },
+            timeout_secs: 300,
+        }
+    }
+
+    #[test]
+    fn schedule_rejects_web_and_unsafe_manifest_entries_before_provisioning() {
+        let mut endpoint = timer("post");
+        endpoint.options.webhook_method = Some("POST".into());
+        let mut server = timer("serve");
+        server.options.web_server_port = Some(8080);
+        for ep in [
+            endpoint,
+            server,
+            timer(""),
+            timer("bad'name"),
+            timer("bad\"name"),
+        ] {
+            assert!(DEPLOY_BOUNDARY.plan(&[ep]).is_err());
+        }
+    }
+
+    #[test]
+    fn scheduled_adapters_accept_timer_ticks_and_explicit_calls() {
+        let entries = [timer("sync-v1"), timer("sync.v1"), timer("sync_v1")];
+        DEPLOY_BOUNDARY.plan(&entries).unwrap();
+        let layer = build_deploy_top_layer_spec(
+            "im-1",
+            "mo-src",
+            "example",
+            &deploy_gates(&entries),
+            false,
+        );
+        // Run the baked module with a fake runner pipe. The Python attributes
+        // come from the function specs, just as on a deployed worker.
+        let mut python = std::process::Command::new("python3");
+        python.env("MODAL_RUST_SNAPSHOT_PRIME", "0").env("MODAL_RUST_SERVE", "1")
+            .args(["-I", "-c", r#"
+import io, json, sys, types
+scope = {}
+exec(sys.argv[1], scope)
+for name, attr in zip(sys.argv[2::2], sys.argv[3::2]):
+    fn = scope[attr]
+    for args, payload in [((), "{}"), ((name, "{ }"), "{ }")]:
+        response = '{"ok":true,"value":42}'
+        pipe = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(response), poll=lambda:None)
+        scope["_SERVE"] = pipe
+        assert fn(*args) == response
+        assert json.loads(pipe.stdin.getvalue()) == {"entrypoint": name, "input": payload}
+    for invalid in [(name,), ("other", "{}")]:
+        try:
+            fn(*invalid)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError(invalid)
+"#]).arg(&layer.wrapper_modules[0].1);
+        for ep in &entries {
+            let spec = build_function_spec(
+                &DEPLOY_BOUNDARY,
+                ep,
+                "im-2",
+                &AttachedResources {
+                    client_mount_id: "mo-client".into(),
+                    source_mount_id: "mo-src".into(),
+                    cache_vol_id: None,
+                    secret_ids: vec![],
+                    user_volume_mounts: vec![],
+                },
+            )
+            .unwrap();
+            assert!(spec.schedule.is_some());
+            assert_eq!(spec.object_tag(), ep.name);
+            assert!(layer.extra_commands.contains(&format!(
+                "RUN /app/modal_runner --check-input --entrypoint '{}' --input-json '{{}}'",
+                ep.name
+            )));
+            python.arg(&ep.name).arg(&spec.function_name);
+        }
+        let output = python.output().expect("run python3");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

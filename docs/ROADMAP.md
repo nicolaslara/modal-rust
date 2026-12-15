@@ -2,13 +2,6 @@
 
 For current support, see the [Python SDK comparison](PARITY.md).
 
-## Open adapter issues
-
-- **Handle timer calls.** The deployed adapter [requires two arguments](PARITY.md#scheduled-functions).
-  Reject incompatible schedules at registration or supply a zero-argument
-  adapter bound to one entrypoint. Test a timer invocation through the
-  adapter and verify a scheduled call on Modal before claiming support.
-
 ## Open: invocation correctness (Go SDK comparison, 2026-10-21)
 
 The original comparison used the Go SDK. The duplicate-execution and

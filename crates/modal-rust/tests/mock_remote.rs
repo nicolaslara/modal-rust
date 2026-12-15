@@ -500,13 +500,8 @@ async fn run_without_retries_is_wire_identical() {
     let _ = fs::remove_dir_all(&tmp);
 }
 
-/// schedule rides into FunctionCreate.schedule. A decorator
-/// `schedule = Cron("0 9 * * 1")` canonicalizes to the spec `"cron:UTC:0 9 * * 1"`,
-/// which the facade parses into Modal's `Schedule.Cron { cron_string, timezone }` and
-/// rides onto `Function.schedule` (proto field 72) in the FunctionCreate manifest.
-/// ADDITIVE: an unset decorator leaves `schedule` unset (negative test below).
 #[tokio::test]
-async fn run_with_schedule_rides_into_function_create() {
+async fn schedule_binds_a_timer_only_on_deploy() {
     use modal_rust_testkit::prelude::schedule::ScheduleOneof;
 
     let mock = MockModal::start().await.expect("mock up");
@@ -515,12 +510,15 @@ async fn run_with_schedule_rides_into_function_create() {
     rc.cache = false; // keep the manifest minimal
     let app = App::connect_at_with_configs(
         "schedule-app",
-        modal_registry(),
-        configs_for_add(FunctionConfig {
-            cache: Some(false),
-            schedule: Some("cron:UTC:0 9 * * 1"),
-            ..FunctionConfig::default()
-        }),
+        modal_rust::Registry::new().function("tick", |_| Ok(b"42".to_vec())),
+        BTreeMap::from([(
+            "tick".to_string(),
+            FunctionConfig {
+                cache: Some(false),
+                schedule: Some("cron:UTC:0 9 * * 1"),
+                ..FunctionConfig::default()
+            },
+        )]),
         mock.url(),
         rc,
     )
@@ -528,8 +526,8 @@ async fn run_with_schedule_rides_into_function_create() {
     .expect("connect");
 
     let _: serde_json::Value = app
-        .function("add")
-        .remote(serde_json::json!({ "a": 1, "b": 2 }))
+        .function("tick")
+        .remote(serde_json::json!({}))
         .await
         .expect("remote");
 
@@ -537,6 +535,18 @@ async fn run_with_schedule_rides_into_function_create() {
         .last::<FunctionCreateRequest>()
         .and_then(|fc| fc.function)
         .expect("function");
+    assert!(function.schedule.is_none());
+    assert_eq!(function.implementation_name, "handler");
+
+    app.deploy_with(tiny_deploy_config(&tmp, "my-scheduled-deploy"))
+        .await
+        .expect("deploy");
+    let function = mock
+        .last::<FunctionCreateRequest>()
+        .and_then(|fc| fc.function)
+        .expect("function");
+    assert_eq!(function.function_name, "tick");
+    assert_eq!(function.implementation_name, "scheduled_tick");
     let schedule = function
         .schedule
         .and_then(|s| s.schedule_oneof)

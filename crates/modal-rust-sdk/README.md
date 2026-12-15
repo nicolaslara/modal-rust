@@ -105,8 +105,8 @@ tracks the acceptance criteria.
 5. **Runner calls serialize within an adapter.** The run and deploy adapters
    hold a lock through each request and reply, including restart and fallback.
    See the [overlap check](../../docs/PARITY.md#concurrent-inputs).
-6. **Schedules are configuration only.** The [deployed adapter](../modal-rust/src/deploy/wrapper.py)
-   expects two arguments. A timer supplies none.
+6. **Schedules require zero arguments.** The [deployment adapter](../../docs/PARITY.md#scheduled-functions)
+   binds one Rust entrypoint per timer. A one-off `run` creates no timer.
 
 The [synchronous input retry loop](src/ops/input_retry.rs) handles failures
 that Modal delegates to the client. A normal runner error envelope does not

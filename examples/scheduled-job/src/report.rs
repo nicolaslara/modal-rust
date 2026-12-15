@@ -7,9 +7,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// One observation the run aggregates — `count` occurrences attributed to `source`.
-/// A real scheduled job would read these from a table or a log; here they ride in on
-/// the [`crate::Tick`] so the roll-up runs deterministically offline.
+/// Events from a single source, collected by the scheduled handler.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Event {
     /// Which bucket the count belongs to (e.g. a service name, a region, a user).
