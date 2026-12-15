@@ -51,9 +51,11 @@ first caller after writing its request. It checks both replies with a warm
 child, during a restart and after recovery. Redeploy existing apps to pick up
 the new adapter.
 
-There is a separate client-side limit. One [Rust `App`](../crates/modal-rust/src/app.rs)
-holds a lock through invocation and polling. A pending `get` can block a
-new `spawn` on that handle. The lock does not protect the remote runner.
+The published Rust 0.1.0-alpha.4 client serializes calls on one `App`.
+In this checkout, [independent calls](../examples/ways-to-call#concurrent-calls)
+on one [`App`](../crates/modal-rust/src/app.rs) can overlap. A pending `get`
+leaves the client free to submit a new `spawn`. Function setup and publication
+remain serialized. This does not change how a container handles inputs.
 
 ### Retries and side effects
 
@@ -144,7 +146,7 @@ Arbitrary pickled Python objects are outside that contract.
 
 1. Reject unsupported scheduled dispatch before deployment.
 2. Propagate handler failures, deduplicate retries, and support cancellation and large payloads.
-3. Allow independent calls on one app, then add streaming maps and broader object support.
+3. Add streaming maps and broader object support.
 
 The [roadmap](ROADMAP.md) tracks acceptance criteria. The
 [execution model](reference.md#execution-model) explains which work runs

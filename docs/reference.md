@@ -85,6 +85,7 @@ for your own binaries and tests.
 | --- | --- |
 | Pass named arguments | The macro generates a typed method and an `Input` struct. Import the generated trait, such as `AddCall`. |
 | Accept a [custom struct](../examples/custom-types) as the sole input | For a single bare custom type, pass the struct to `app.function(name)`. Its fields form the input object. There is no extra wrapper field or generated call trait. |
+| [Overlap calls](../examples/ways-to-call#concurrent-calls) | Use `tokio::try_join!` on futures borrowing one connected `App`. A pending `get` can run alongside a new submission. First calls to one entrypoint share setup. |
 | [Submit one job](../examples/background-jobs) | `.spawn().await?` returns a handle. `.get(None).await?` uses the configured default wait. Stopping a local wait does not cancel remote work. |
 | [Fan out](../examples/fan-out-map) | `.map(inputs)` collects an ordered vector. On a typed call, the input passed to the method that created the handle is discarded. Each item must supply the complete input. |
 | [Run for side effects](../examples/spawn-map-foreach) | `.for_each(inputs)` waits and discards outputs. `.spawn_map(inputs)` returns after submission. |

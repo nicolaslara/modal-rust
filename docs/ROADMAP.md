@@ -11,30 +11,18 @@ For current support, see the [Python SDK comparison](PARITY.md).
 
 ## Open: invocation correctness (Go SDK comparison, 2026-10-21)
 
-These four findings come from comparing this checkout with the official Go SDK
-in the adjacent `../modal/client/go` checkout. All four remain open. Evidence is
-source inspection, plus one offline check of the deployed Python adapter with
-an in-memory fake runner for item 2. No live Modal tests or performance
-benchmarks were run. Duplicate-execution and deadline risks are inferred from
-the code, not reproduced production failures.
+The original comparison used the Go SDK. The duplicate-execution and
+deadline risks below come from inspecting the code. Their frequency on
+Modal is unknown.
 
-### 1. Allow concurrent calls through one `App`
+### 1. Concurrent calls through one `App`
 
-The shared client mutex is held throughout `.remote()`, result polling, and
-`.map()` collection. Concurrent calls through the same `App` wait for the active
-operation to finish before submitting work. A waiting `get()` can also block a
-new spawn. One `.map()` still submits multiple inputs for remote parallel
-execution. Go keeps invocation state per call without an equivalent execution
-lock. See [`app.rs`](../crates/modal-rust/src/app.rs), especially
-`remote_invoke`, `remote_get`, and `remote_map`.
-
-Acceptance criteria:
-
-- Two calls through one `App` can both reach the mock backend before either
-  result is released. A pending `get()` does not prevent another spawn.
-- Keep function provisioning single-flight and cumulative app publication
-  consistent. Narrow shared locks to that state; use independent client handles
-  for invocation and polling.
+Implemented in this checkout. [`App`](../crates/modal-rust/src/app.rs) clones
+a client handle per invocation. [Regression tests](../crates/modal-rust/tests/app_concurrency.rs)
+withhold results until a second request reaches the mock server. They cover
+two concurrent first calls, a pending `get` alongside a new `spawn` and a
+pending map alongside a deployed call. A separate test checks that successive
+publications keep both functions when two entrypoints start together.
 
 ### 2. Propagate Rust handler failures into Modal failure handling
 
