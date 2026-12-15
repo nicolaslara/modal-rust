@@ -102,3 +102,12 @@ fn dim_method_entrypoint_rides_with_inherited_class_config() {
         "dim inherits timeout=600 from the #[cls] class default"
     );
 }
+
+#[test]
+fn the_generated_runner_links_the_class_inventory() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let target = modal_rust::resolve_runner_target(&root, env!("CARGO_PKG_NAME")).unwrap();
+    assert!(target.is_generatable());
+    assert!(modal_rust::render_runner_main(&target)
+        .contains("modal_rust::modal_runner!(stateful_class);"));
+}
