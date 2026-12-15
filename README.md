@@ -200,7 +200,7 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 | Download a Volume file, stream a Dict or partition a Queue | [Storage and credentials](docs/reference.md#storage-and-credentials) |
 | Handle results as they arrive, with a limit on active calls | [Streaming maps in this checkout](docs/reference.md#streaming-maps) |
 | Run an isolated command | [Sandbox example](examples/sandbox-command) and [lifetime and output limits](docs/reference.md#sandboxes) |
-| Port a Python workload | [Python SDK comparison](docs/PARITY.md) |
+| Port a Python workload | [Python SDK comparison](docs/PARITY.md) and [shared test cases](examples/python-parity) |
 | Explore GPU workloads, fan-out and data sharing | [Example index](examples/README.md) |
 | Understand the runner and client | [Execution model](docs/reference.md#execution-model) and [Rust SDK](crates/modal-rust-sdk/README.md) |
 | Contribute | [Roadmap](docs/ROADMAP.md) and [verification commands](scripts/ci-gate.sh) |

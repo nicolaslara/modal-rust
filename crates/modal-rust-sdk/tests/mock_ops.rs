@@ -194,13 +194,21 @@ async fn map_cbor_returns_outputs_in_input_order() {
     };
 
     let mock = MockModal::builder()
-        // Return all 4 outputs at once, in a SHUFFLED idx order, each output the
-        // sum a+b of the corresponding input (idx i => the i-th input's sum).
-        .on_function_get_outputs(|_req| {
+        .on_function_get_outputs(|req| {
+            if req.clear_on_success {
+                if req.timeout != 0.0 {
+                    return Err(tonic::Status::failed_precondition("premature clear"));
+                }
+                return Ok(FunctionGetOutputsResponse::default());
+            }
             // Inputs are {a:1,b:1},{a:2,b:2},{a:3,b:3},{a:20,b:22} ⇒ sums 2,4,6,42.
             let sums = [2_i64, 4, 6, 42];
             // Emit in a deliberately shuffled completion order: 2, 0, 3, 1.
-            let order = [2_usize, 0, 3, 1];
+            let (order, cursor) = match req.last_entry_id.as_str() {
+                "0-0" => ([2_usize, 0], "1-0"),
+                "1-0" => ([3, 1], "2-0"),
+                _ => return Err(tonic::Status::invalid_argument("unexpected cursor")),
+            };
             let outputs = order
                 .iter()
                 .map(|&i| {
@@ -220,7 +228,7 @@ async fn map_cbor_returns_outputs_in_input_order() {
                 .collect();
             Ok(FunctionGetOutputsResponse {
                 outputs,
-                last_entry_id: "1-0".to_string(),
+                last_entry_id: cursor.to_string(),
                 num_unfinished_inputs: 0,
                 ..Default::default()
             })
@@ -263,6 +271,13 @@ async fn map_cbor_returns_outputs_in_input_order() {
         vec![2, 4, 6, 42],
         "outputs reassembled in input order"
     );
+
+    let polls = mock.requests::<FunctionGetOutputsRequest>();
+    assert_eq!(polls.len(), 3);
+    assert!(!polls[0].clear_on_success && !polls[1].clear_on_success);
+    assert!(polls[2].clear_on_success);
+    assert_eq!(polls[2].timeout, 0.0);
+    assert_eq!(polls[2].last_entry_id, "0-0");
 
     // The MAP opened EMPTY; the 4 inputs each carried their idx 0..3.
     let map = mock.last::<FunctionMapRequest>().expect("FunctionMap");
@@ -321,6 +336,7 @@ async fn spawn_async_then_get_by_index() {
     let poll = mock
         .last::<FunctionGetOutputsRequest>()
         .expect("polled after get");
+    assert!(!poll.clear_on_success);
     assert_eq!(poll.start_idx, Some(0));
     assert_eq!(poll.end_idx, Some(0));
 }

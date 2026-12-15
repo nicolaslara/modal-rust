@@ -125,9 +125,10 @@ immediately. This transport retry loop does not implement user-function retry
 semantics. See [retry policy](src/retry.rs) and
 [enqueue handling](src/ops/transport.rs).
 
-Map calls currently materialize all inputs and send them in one enqueue request.
-Partial acceptance returns an error. This is not a streaming map implementation
-with bounded buffering and backpressure.
+The low-level map materializes all inputs and sends them in one enqueue
+request. Partial acceptance returns an error. The facade's
+[streaming map](../../docs/reference.md#streaming-maps) bounds the number
+of independent calls and yields an indexed result per input.
 
 ## Remaining platform gaps
 

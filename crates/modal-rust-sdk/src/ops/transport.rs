@@ -19,7 +19,7 @@ use crate::error::{Error, Result};
 use crate::ops::input_retry::ClientRetries;
 use crate::ops::invoke::{
     build_function_get_outputs_request, build_function_map_request,
-    build_function_put_inputs_request,
+    build_function_put_inputs_request, OutputPoll,
 };
 use crate::proto::api::{
     FunctionCallInvocationType, FunctionCallType, FunctionGetOutputsResponse, FunctionPutInputsItem,
@@ -147,9 +147,7 @@ impl ModalClient {
     /// transient transport reset retries just this poll (via
     /// [`retry_rpc`](ModalClient::retry_rpc)) rather than failing the whole invoke.
     ///
-    /// `max_values` bounds the batch (1 for a single `.remote()`/indexed get, N for a
-    /// `map` collect); `index` filters to a specific output ordinal
-    /// (`start_idx == end_idx == index`) or `None` for the next unfiltered output.
+    /// `poll` selects which outputs to fetch and when to clear the channel.
     /// `input_jwts` names the inputs the client expects the server to be running
     /// (client-retried SYNC calls only; empty otherwise).
     /// The caller owns the deadline loop and the per-output decode; this isolates the
@@ -159,17 +157,12 @@ impl ModalClient {
     pub(crate) async fn poll_one_output(
         &self,
         function_call_id: &str,
-        max_values: i32,
         last_entry_id: &mut String,
-        index: Option<i32>,
+        poll: OutputPoll,
         input_jwts: &[String],
     ) -> Result<FunctionGetOutputsResponse> {
-        let mut req = build_function_get_outputs_request(
-            function_call_id,
-            max_values,
-            last_entry_id.clone(),
-            index,
-        );
+        let mut req =
+            build_function_get_outputs_request(function_call_id, last_entry_id.clone(), poll);
         req.input_jwts = input_jwts.to_vec();
         let resp = self
             .retry_rpc("function_get_outputs", req, |mut stub, req| async move {

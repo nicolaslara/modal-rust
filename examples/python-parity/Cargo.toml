@@ -1,0 +1,19 @@
+[package]
+name = "example-python-parity"
+version = "0.0.0"
+edition = "2021"
+description = "Compare Rust and Python function behavior on shared versioned cases."
+publish = false
+
+[features]
+live = []
+
+[dependencies]
+anyhow = "1"
+modal-rust = { path = "../../crates/modal-rust" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+modal-rust = { path = "../../crates/modal-rust", features = ["client"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros"] }

@@ -111,27 +111,31 @@ pub(crate) fn build_function_put_inputs_request(
     }
 }
 
-/// Build the `FunctionGetOutputs` request (api.proto:4247) — pure, no I/O.
-///
-/// `index` selects WHICH output (`start_idx == end_idx == index`); `None` leaves
-/// both unset — the byte-for-byte single-input `.remote()` / map-batch shape. The
-/// poll always sets `clear_on_success` and the `OUTPUTS_TIMEOUT_SECS` long-poll
-/// window, advancing `last_entry_id` across reconnects.
+/// Clearing a call expires the entire output channel, including unread pages.
+pub(crate) enum OutputPoll {
+    Unary(Option<i32>),
+    Indexed(i32),
+    Map(i32),
+    AcknowledgeMap,
+}
+
 pub(crate) fn build_function_get_outputs_request(
     function_call_id: &str,
-    max_values: i32,
     last_entry_id: String,
-    index: Option<i32>,
+    poll: OutputPoll,
 ) -> FunctionGetOutputsRequest {
+    let (index, max_values, clear_on_success, timeout) = match poll {
+        OutputPoll::Unary(index) => (index, 1, true, OUTPUTS_TIMEOUT_SECS),
+        OutputPoll::Indexed(index) => (Some(index), 1, false, OUTPUTS_TIMEOUT_SECS),
+        OutputPoll::Map(n) => (None, n, false, OUTPUTS_TIMEOUT_SECS),
+        OutputPoll::AcknowledgeMap => (None, 0, true, 0.0),
+    };
     FunctionGetOutputsRequest {
         function_call_id: function_call_id.to_string(),
         max_values,
-        timeout: OUTPUTS_TIMEOUT_SECS,
+        timeout,
         last_entry_id,
-        clear_on_success: true,
-        // Per-index get (Python `pop_function_call_outputs` sets
-        // start_idx=end_idx=index). `None` => unfiltered next output, preserving
-        // the byte-for-byte single-input `.remote()` / batched map behavior.
+        clear_on_success,
         start_idx: index,
         end_idx: index,
         ..Default::default()
@@ -384,8 +388,12 @@ impl ModalClient {
             // Pure read with a last_entry_id cursor — a transient reset retries the
             // single poll window rather than failing the whole invoke (analogous to
             // the image-build poll reconnect). The shared helper advances the cursor.
+            let poll = match index {
+                Some(i) if input_jwts.is_empty() => OutputPoll::Indexed(i),
+                _ => OutputPoll::Unary(index),
+            };
             let resp = self
-                .poll_one_output(function_call_id, 1, last_entry_id, index, input_jwts)
+                .poll_one_output(function_call_id, last_entry_id, poll, input_jwts)
                 .await?;
 
             if let Some(item) = resp.outputs.into_iter().next() {
@@ -537,7 +545,28 @@ impl ModalClient {
         K: Serialize,
         R: DeserializeOwned,
     {
-        bounded(deadline, self.map_inner(function_id, inputs, deadline)).await
+        if inputs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let started = tokio::time::Instant::now();
+        let (call_id, results) =
+            bounded(deadline, self.map_inner(function_id, inputs, deadline)).await?;
+
+        // Match Python's final zero-wait acknowledgement. Cleanup must not
+        // discard decoded results or keep the caller past its wait budget.
+        let remaining = deadline.saturating_sub(started.elapsed());
+        if !remaining.is_zero() {
+            let req = build_function_get_outputs_request(
+                &call_id,
+                LAST_ENTRY_ID_INITIAL.to_owned(),
+                OutputPoll::AcknowledgeMap,
+            );
+            let ack = self.retry_rpc("function_get_outputs", req, |mut stub, req| async move {
+                stub.function_get_outputs(req).await
+            });
+            let _ = tokio::time::timeout(remaining.min(Duration::from_secs(1)), ack).await;
+        }
+        Ok(results)
     }
 
     async fn map_inner<A, K, R>(
@@ -545,16 +574,13 @@ impl ModalClient {
         function_id: &str,
         inputs: &[(A, K)],
         deadline: Duration,
-    ) -> Result<Vec<R>>
+    ) -> Result<(String, Vec<R>)>
     where
         A: Serialize,
         K: Serialize,
         R: DeserializeOwned,
     {
         let n = inputs.len();
-        if n == 0 {
-            return Ok(Vec::new());
-        }
 
         // Steps 1-3 — open a SYNC MAP call and enqueue all N inputs (the input
         // ordinal IS the ordering key the server tags each output with).
@@ -581,9 +607,8 @@ impl ModalClient {
             let resp = self
                 .poll_one_output(
                     &function_call_id,
-                    n as i32,
                     &mut last_entry_id,
-                    None,
+                    OutputPoll::Map(n as i32),
                     &retries.waiting_tokens(),
                 )
                 .await?;
@@ -619,7 +644,7 @@ impl ModalClient {
         }
 
         // Step 5 — reassemble in input order (idx 0..N).
-        reassemble_in_order(got, n)
+        Ok((function_call_id, reassemble_in_order(got, n)?))
     }
 
     /// Open a MAP call and enqueue all N inputs under it, returning the
@@ -954,7 +979,8 @@ mod tests {
     #[test]
     fn build_function_get_outputs_request_index_filter_and_constants() {
         // index=None ⇒ start_idx/end_idx both None (the single-input .remote() shape).
-        let unfiltered = build_function_get_outputs_request("fc-1", 1, "0-0".to_string(), None);
+        let unfiltered =
+            build_function_get_outputs_request("fc-1", "0-0".to_string(), OutputPoll::Unary(None));
         assert_eq!(unfiltered.function_call_id, "fc-1");
         assert_eq!(unfiltered.max_values, 1);
         assert_eq!(unfiltered.last_entry_id, "0-0");
@@ -964,7 +990,8 @@ mod tests {
         assert_eq!(unfiltered.end_idx, None);
 
         // index=Some(i) ⇒ start_idx == end_idx == i (the per-index get path).
-        let indexed = build_function_get_outputs_request("fc-1", 1, "1-0".to_string(), Some(3));
+        let indexed =
+            build_function_get_outputs_request("fc-1", "1-0".to_string(), OutputPoll::Indexed(3));
         assert_eq!(indexed.start_idx, Some(3));
         assert_eq!(indexed.end_idx, Some(3));
         assert_eq!(indexed.last_entry_id, "1-0");

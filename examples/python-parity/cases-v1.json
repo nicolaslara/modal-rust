@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "unicode",
+      "op": "quote",
+      "input": {"id": "kaffe ☕", "units": 3, "price": 125},
+      "expected": {"id": "kaffe ☕", "cents": 375}
+    },
+    {
+      "name": "large integer",
+      "op": "quote",
+      "input": {"id": "bulk", "units": 2147483647, "price": 4294967295},
+      "expected": {"id": "bulk", "cents": 9223372030412324865}
+    },
+    {
+      "name": "permanent failure",
+      "op": "quote",
+      "input": {"id": "invalid", "units": -1, "price": 99},
+      "expected": {"error": "negative units for invalid"}
+    },
+    {
+      "name": "ordered map",
+      "op": "map",
+      "input": [
+        {"id": "z", "units": 0, "price": 9},
+        {"id": "a", "units": 4, "price": 20},
+        {"id": "z", "units": 1, "price": 9}
+      ],
+      "expected": [
+        {"id": "z", "cents": 0},
+        {"id": "a", "cents": 80},
+        {"id": "z", "cents": 9}
+      ]
+    },
+    {
+      "name": "empty map",
+      "op": "map",
+      "input": [],
+      "expected": []
+    },
+    {
+      "name": "local class reuse",
+      "op": "counter",
+      "input": [4, -2, -2],
+      "expected": [4, 2, 0]
+    }
+  ]
+}
