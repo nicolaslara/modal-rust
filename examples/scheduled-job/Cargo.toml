@@ -2,7 +2,7 @@
 name = "example-scheduled-job"
 version = "0.0.0"
 edition = "2021"
-description = "Inspect cron metadata and test a report with explicit input."
+description = "Run a zero-argument weekly report on a deployed cron schedule."
 publish = false
 
 [lib]

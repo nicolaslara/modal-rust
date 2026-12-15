@@ -178,6 +178,11 @@ pub(crate) fn parse_decorator_config(
                 }
                 Ok(())
             } else if meta.path.is_ident("schedule") {
+                if matches!(kind, HandlerKind::Endpoint | HandlerKind::WebServer) {
+                    return Err(meta.error(
+                        "a schedule cannot invoke a web endpoint or server. Use a separate zero-argument #[function]",
+                    ));
+                }
                 // schedule = Cron("expr"[, "tz"])  OR  Period(days = 1, hours = 4, ..)
                 // A run cadence for a DEPLOYED function (Modal `Cron`/`Period`,
                 // schedule.py). Parsed into a const SPEC string the facade hands to the

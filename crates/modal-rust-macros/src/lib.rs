@@ -33,8 +33,8 @@
 //! `name` + `HandlerFn`. `cpu` is CPU CORES (a float, e.g. `2.0`; resolved to
 //! `milli_cpu = int(1000 * cpu)`, mirroring Modal); `memory` is MEBIBYTES (an int);
 //! `retries` is the automatic retry COUNT (an int; mirrors Modal's bare-int `retries`
-//! kwarg → a fixed-interval retry policy); `schedule` is a run cadence for a DEPLOYED
-//! function — `Cron("expr"[, "tz"])` or `Period(days = 1, hours = 4, ..)`, mirroring
+//! kwarg → a fixed-interval retry policy); `schedule` is a cadence for a deployed zero-argument
+//! function, `Cron("expr"[, "tz"])` or `Period(days = 1, hours = 4, ..)`, mirroring
 //! Modal's `Cron`/`Period`. `min_containers`/`max_containers`/`buffer_containers` (ints)
 //! and `scaledown_window` (idle seconds, int) are AUTOSCALER controls mirroring Modal's
 //! `min_containers`/`max_containers`/`buffer_containers`/`scaledown_window` kwargs: they
@@ -580,6 +580,35 @@ mod tests {
             spec("Period(hours = 4, minutes = 30, seconds = 1.5)"),
             "period:hours=4,minutes=30,seconds=1.5"
         );
+    }
+
+    #[test]
+    fn schedule_rejects_web_handlers() {
+        for kind in [HandlerKind::Endpoint, HandlerKind::WebServer] {
+            let err = parse_err("schedule = Period(minutes = 5)", kind);
+            assert!(err.to_string().contains("cannot invoke a web"));
+        }
+    }
+
+    #[test]
+    fn schedule_requires_no_method_inputs_after_inheritance() {
+        let class = parse_args("schedule = Period(hours = 1)", HandlerKind::Cls).unwrap();
+        let zero = syn::parse_quote!(
+            fn tick(&self) -> anyhow::Result<()> {
+                Ok(())
+            }
+        );
+        assert!(build_cls_method(&zero, &class, Default::default()).is_ok());
+        let one = syn::parse_quote!(
+            fn tick(&self, n: u32) -> anyhow::Result<u32> {
+                Ok(n)
+            }
+        );
+        let err = build_cls_method(&one, &class, Default::default())
+            .err()
+            .unwrap();
+        assert!(err.to_string().contains("take only &self"));
+        assert!(build_cls_method(&one, &DecoratorConfig::default(), Default::default()).is_ok());
     }
 
     #[test]

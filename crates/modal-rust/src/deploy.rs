@@ -100,23 +100,38 @@ pub(crate) fn web_server_adapter_suffix(web_servers: &[(&str, u16)]) -> String {
         .collect()
 }
 
-/// The deploy-wrapper source actually BAKED into the image
-/// ([`crate::control_plane::build_deploy_top_layer_spec`]): the static
-/// [`DEPLOY_WRAPPER_SRC`] plus the generated [`web_adapter_suffix`] (FUNCTION endpoints)
-/// and [`web_server_adapter_suffix`] (WEB_SERVER entrypoints). NO web-exposed entrypoints
-/// ⇒ the plain [`DEPLOY_WRAPPER_SRC`], byte-identical (web endpoints forward-safety §6).
+/// Dots, hyphens and underscores are distinct object tags. Preserve that
+/// distinction when encoding a validated tag as a Python identifier.
+pub(crate) fn scheduled_attr(entrypoint: &str) -> String {
+    let encoded = entrypoint
+        .replace('_', "_u")
+        .replace('-', "_h")
+        .replace('.', "_d");
+    format!("scheduled_{encoded}")
+}
+
+/// Generate only the adapters needed by this deployment.
 pub(crate) fn baked_deploy_wrapper_src(
     endpoint_entrypoints: &[&str],
     web_servers: &[(&str, u16)],
+    scheduled_entrypoints: &[&str],
 ) -> String {
-    if endpoint_entrypoints.is_empty() && web_servers.is_empty() {
-        return DEPLOY_WRAPPER_SRC.to_string();
+    let mut src = DEPLOY_WRAPPER_SRC.to_string();
+    if !endpoint_entrypoints.is_empty() || !web_servers.is_empty() {
+        src.push('\n');
+        src.push_str(&web_adapter_suffix(endpoint_entrypoints));
+        src.push_str(&web_server_adapter_suffix(web_servers));
     }
-    format!(
-        "{DEPLOY_WRAPPER_SRC}\n{}{}",
-        web_adapter_suffix(endpoint_entrypoints),
-        web_server_adapter_suffix(web_servers),
-    )
+    if !scheduled_entrypoints.is_empty() {
+        src.push('\n');
+        src.push_str(include_str!("deploy/schedule.py"));
+        src.push('\n');
+        for ep in scheduled_entrypoints {
+            let attr = scheduled_attr(ep);
+            src.push_str(&format!("{attr} = _make_scheduled_handler(\"{ep}\")\n"));
+        }
+    }
+    src
 }
 
 /// All knobs for the DEPLOY path. Mirrors [`RemoteConfig`] but adds the STABLE
@@ -718,12 +733,12 @@ mod tests {
     fn baked_deploy_wrapper_src_is_byte_identical_without_endpoints() {
         // Off-path forward safety (web endpoints §6): no web-exposed entrypoints ⇒ the
         // baked wrapper is the plain static source, BYTE-IDENTICAL.
-        assert_eq!(baked_deploy_wrapper_src(&[], &[]), DEPLOY_WRAPPER_SRC);
+        assert_eq!(baked_deploy_wrapper_src(&[], &[], &[]), DEPLOY_WRAPPER_SRC);
     }
 
     #[test]
     fn baked_deploy_wrapper_src_appends_the_adapter_suffix_after_the_static_source() {
-        let src = baked_deploy_wrapper_src(&["add"], &[]);
+        let src = baked_deploy_wrapper_src(&["add"], &[], &[]);
         assert!(
             src.starts_with(DEPLOY_WRAPPER_SRC),
             "the static wrapper source must lead, unmodified"
@@ -739,7 +754,7 @@ mod tests {
     fn baked_deploy_wrapper_src_appends_web_server_launcher_after_the_static_source() {
         // Web server §5: a `#[web_server]` entrypoint appends its launcher line after the
         // static source (the FILE-mode `implementation_name` = `web_server_<sanitized>`).
-        let src = baked_deploy_wrapper_src(&[], &[("serve", 3000)]);
+        let src = baked_deploy_wrapper_src(&[], &[("serve", 3000)], &[]);
         assert!(
             src.starts_with(DEPLOY_WRAPPER_SRC),
             "the static wrapper source must lead, unmodified"

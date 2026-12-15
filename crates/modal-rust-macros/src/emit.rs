@@ -110,6 +110,15 @@ pub(crate) fn expand_handler(
         })
         .collect();
 
+    if args.schedule.is_some() && !params.is_empty() {
+        let err = syn::Error::new_spanned(
+            &func.sig.inputs,
+            "scheduled functions must take no arguments. Load the data inside the function",
+        )
+        .to_compile_error();
+        return quote! { #func #err }.into();
+    }
+
     // Classify the signature style (auto-I/O ergonomics; see the crate docs / spec
     // §1). Mode A (EXPLICIT, byte-identical to before): exactly one param whose type
     // is a bare non-scalar `Type::Path`. Mode B (GENERATE): everything else.

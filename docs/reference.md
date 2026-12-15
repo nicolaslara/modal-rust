@@ -73,6 +73,21 @@ For large builds, consider `deploy` to move compilation to the image build.
   dynamically. [Burn](../examples/burn-add) needs a CUDA development image and
   the Rust toolchain. Requesting a GPU alone does not install a toolkit.
 
+## Schedules
+
+Use `#[function(schedule = Cron("0 9 * * 1"))]` for Mondays at 09:00 UTC
+or `#[function(schedule = Period(hours = 1))]` for an hourly interval.
+A cron expression accepts an optional second argument for the time zone.
+The function must take no arguments. A scheduled method can take only
+`&self`, including when the class sets the schedule. Web endpoints and web
+servers cannot use schedules.
+
+[Deploying the app](../examples/scheduled-job) activates **every schedule**
+in the discovered manifest. Each timer sends an empty object to its Rust
+function. Read changing inputs inside the function, for example from a
+mounted Volume. Use `run` for a single invocation, or `call` with
+`--input '{}'` to trigger the deployed job outside its normal schedule.
+
 ## Rust calls
 
 [`App::local()`](../examples/quickstart/tests/local.rs) discovers registered

@@ -92,8 +92,8 @@ can submit work while another call waits for a result. The published
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
 - **Check the limitations** on [payloads and cancellation](crates/modal-rust-sdk/README.md#known-invocation-limits).
-  A [schedule](docs/PARITY.md#scheduled-functions) can be configured, but the
-  adapter requires arguments that the timer does not supply.
+- **Schedule zero-argument functions.** Deploying a [scheduled job](examples/scheduled-job)
+  activates recurring, billable calls. Use `run` for a single invocation.
 
 ## Two more examples
 

@@ -48,7 +48,7 @@ for limitations on concurrent inputs, retries and schedules.
 | [cpu-memory](#cpu-memory) | `cpu` / `memory` knobs | `modal-rust run` |
 | [retries](#retries) | Handler recovery and exhaustion | `cargo test` |
 | [autoscaling](#autoscaling) | `min`/`max`/`buffer`/`scaledown` | `modal-rust run` |
-| [scheduled-job](#scheduled-job) | Cron metadata | `cargo test` |
+| [scheduled-job](#scheduled-job) | Zero-argument weekly report | `cargo test` |
 | [stateful-class](#stateful-class) | `#[cls]` load-once-serve-many | `modal-rust run` |
 | [snapshot-class](#snapshot-class) | `#[cls(enable_memory_snapshot)]` | `modal-rust deploy` |
 | [web-endpoint](#web-endpoint) | `#[endpoint]` HTTP function | `modal-rust deploy` + `curl` |
@@ -299,8 +299,8 @@ Caveat: only **static** autoscaler config is supported; the live
 
 ### scheduled-job
 
-[Inspect cron metadata](scheduled-job) and test the report with explicit
-events. The adapter requires arguments that a timer does not supply.
+[Run a weekly report](scheduled-job) every Monday at 09:00 UTC. Test
+the report and check its deployment plan offline before enabling the timer.
 
 ```bash
 cargo test -p example-scheduled-job --test manifest

@@ -2,7 +2,7 @@
 
 Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
-scheduled execution, large function payloads,
+large function payloads,
 streaming map results, remote cancellation or Sandboxes.
 
 **Scope, 2026-12-14.** This compares the user-facing library and CLI in
@@ -80,14 +80,16 @@ does not cancel the remote operation.
 
 ### Scheduled functions
 
-Rust encodes `Cron` and `Period` in the [function request](../crates/modal-rust/src/control_plane.rs).
 [Python requires a callable that accepts zero arguments](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_functions.py#L720-L722).
-The deployed Rust adapter requires `handler(entrypoint, input_json)`.
-Calling it without arguments offline raised `TypeError` for both missing
-arguments. Even a zero-argument Rust function still needs that adapter.
-The [scheduled job example](../examples/scheduled-job) tests metadata and an
-explicit input. Use an external caller to supply input until timer dispatch
-is supported.
+Rust requires a zero-argument function or a method taking only `&self`.
+Deploying `Cron` or `Period` binds a [timer adapter](../crates/modal-rust/src/deploy/schedule.py)
+to each named function. A tick supplies `{}` to the Rust runner. Explicit
+calls still use the same function name. A one-off `run` does not set a schedule.
+
+On 2026-12-15 a development deployment of the [weekly report](../examples/scheduled-job)
+with a one-minute cron logged 12 events before the first explicit call.
+The explicit call returned the same total. This checks cron dispatch.
+The period adapter is covered offline.
 
 ### Function payloads
 
@@ -116,7 +118,7 @@ The tables distinguish configuration from execution.
 | `secrets`, `env` | Named secrets with one shared `required_keys` list. Inline string pairs create a named secret if missing. No dotenv or host environment import helper. |
 | `volumes` | Named mounts only. No bucket mounts or per-mount read-only options. |
 | `retries` | Count or backoff policy. [Retries apply to handler errors](#retries-and-side-effects). |
-| `schedule` | [Configuration only](#scheduled-functions). |
+| `schedule` | [Deploy a zero-argument function](#scheduled-functions) with `Cron` or `Period`. |
 
 | Python names absent on Rust `#[function]` | Scope |
 | --- | --- |
@@ -150,9 +152,8 @@ Arbitrary pickled Python objects are outside that contract.
 
 ## Priorities
 
-1. Reject unsupported scheduled dispatch before deployment.
-2. Deduplicate retries, and support cancellation and large payloads.
-3. Add streaming maps and broader object support.
+1. Preserve retry keys, bound waits and add cancellation.
+2. Support large payloads, streaming maps and broader object operations.
 
 The [roadmap](ROADMAP.md) tracks acceptance criteria. The
 [execution model](reference.md#execution-model) explains which work runs

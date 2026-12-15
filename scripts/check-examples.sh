@@ -247,11 +247,8 @@ run "cpu-memory: cpu + memory ride through inventory (cargo test)" 'test result:
 run "retries: handler recovery for unary and mapped calls" 'test result: ok' \
   "cargo test -q -p example-retries 2>&1"
 
-# The schedule test checks metadata only.
-# Proven OFFLINE via cargo test (tests/manifest.rs): asserts the cron spec rides into
-# the FunctionCreate manifest's schedule field.
-run "scheduled-job: cron schedule rides through inventory (cargo test)" 'test result: ok' \
-  "cargo test -q -p example-scheduled-job 2>&1"
+run "scheduled-job: run the report and compare run and deploy schedules" 'schedule_is_only_published_on_deploy ... ok' \
+  "cargo test -p example-scheduled-job --test manifest"
 
 # autoscaling — decorator-is-config: control warm capacity + scale-to-zero with the
 # autoscaler knobs (`min_containers`/`max_containers`/`buffer_containers` +
