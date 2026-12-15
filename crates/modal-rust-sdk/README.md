@@ -89,12 +89,11 @@ tracks the acceptance criteria.
    share its setup. The facade protects the cumulative set of published
    functions. Independent calls use cloned `ModalClient` handles on one channel
    and can overlap during invocation and polling.
-2. **Rust handler errors do not reach Modal as failed calls.** The Python adapters
-   return `{"ok":false,...}` as normal response data. The facade raises a Rust
-   error after receiving that successful transport result. Configuring
-   `#[function(retries = N)]` alone therefore does not cause Modal to retry
-   ordinary Rust handler failures. Wrapper exceptions and infrastructure failures
-   are separate cases.
+2. **Handler failures use the exception channel.** When Modal delegates
+   synchronous retries, the client resubmits the failed input under the
+   policy. Each map entry has its own retry budget. The facade recovers
+   tagged `Error::Handler` failures as structured Rust errors. Very large
+   errors can lose details. See [limits](../../docs/reference.md#execution-model).
 3. **Function payloads are inline-only.** Arguments are not uploaded to blobs,
    and blob-backed outputs are rejected. Mount and Volume upload support does
    not provide large-payload support for function calls.

@@ -24,28 +24,14 @@ two concurrent first calls, a pending `get` alongside a new `spawn` and a
 pending map alongside a deployed call. A separate test checks that successive
 publications keep both functions when two entrypoints start together.
 
-### 2. Propagate Rust handler failures into Modal failure handling
+### 2. Propagate Rust handler failures into Modal failure handling (implemented)
 
-Both Python adapters return a nonempty `{"ok":false,...}` runner envelope as a
-normal string. The facade converts it into a Rust error only after the Modal
-call succeeds. The offline deployed-adapter check confirmed that a
-`function_error` envelope returns without raising. Consequently, setting
-`#[function(retries = N)]` alone does not let Modal recognize and retry these
-handler failures. See the [run adapter](../crates/modal-rust/src/remote/wrapper.py),
-[deploy adapter](../crates/modal-rust/src/deploy/wrapper.py), and
-[`Function::remote`](../crates/modal-rust/src/function.rs).
-
-Acceptance criteria:
-
-- Define how handler failures reach Modal's failure handling while retaining
-  structured Rust error details and the runner's envelope contract. Cover both
-  run and deploy paths, including persistent and one-shot runners.
-- Prove recovery through the invocation interface using a handler that fails
-  initially and then succeeds with the same input. Verify exhaustion and attempt
-  counts. Keep user-error retries distinct from transport and infrastructure
-  retries.
-- Extend the [retries example](../examples/retries/tests/manifest.rs) to
-  demonstrate recovery with unchanged input. Cover both unary and mapped calls.
+The [run](../crates/modal-rust/src/remote/wrapper.py) and
+[deploy](../crates/modal-rust/src/deploy/wrapper.py) adapters raise tagged
+exceptions on `function_error` from persistent and one-shot runners.
+The [retry example](../examples/retries/tests/invocation.rs) exercises
+recovery and exhaustion on unchanged input through the mock control plane.
+See [retry behavior and limits](PARITY.md#retries-and-side-effects).
 
 ### 3. Support large function arguments and results
 

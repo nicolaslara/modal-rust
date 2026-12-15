@@ -2108,9 +2108,11 @@ dependencies = [
 name = "example-retries"
 version = "0.0.0"
 dependencies = [
- "anyhow",
  "modal-rust",
+ "modal-rust-testkit",
  "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

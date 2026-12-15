@@ -25,6 +25,7 @@ use crate::client::ModalClient;
 use crate::codec;
 use crate::error::{Error, Result};
 use crate::ops::input_retry::{build_function_retry_inputs_request, ClientRetries, RetryDelays};
+use crate::ops::map_retry::MapRetries;
 use crate::ops::{describe_failure, result_status, ResultState};
 use crate::proto::api::function_input::ArgsOneof;
 use crate::proto::api::generic_result::{DataOneof, GenericStatus};
@@ -147,7 +148,8 @@ impl ModalClient {
     /// Encodes `(args, kwargs)` as CBOR, drives the
     /// `FunctionMap` → `FunctionPutInputs` (fix #3) → `FunctionGetOutputs` path,
     /// and decodes the CBOR output. A terminal remote failure surfaces as
-    /// [`Error::Build`] carrying the function's `exception`/`traceback`.
+    /// [`Error::Build`] carrying the function's `exception`/`traceback` or
+    /// [`Error::Handler`] for the Rust adapter's tagged failure.
     pub async fn invoke_cbor<A, K, R>(
         &mut self,
         function_id: &str,
@@ -499,7 +501,7 @@ impl ModalClient {
 
         // Steps 1-3 — open a SYNC MAP call and enqueue all N inputs (the input
         // ordinal IS the ordering key the server tags each output with).
-        let function_call_id = self
+        let (function_call_id, mut retries) = self
             .open_map_and_enqueue(function_id, FunctionCallInvocationType::Sync, inputs)
             .await?;
 
@@ -520,7 +522,13 @@ impl ModalClient {
             // Same long-poll window + cursor advance + transient retry as
             // `poll_outputs_indexed`, but batched (max_values = N) and unfiltered.
             let resp = self
-                .poll_one_output(&function_call_id, n as i32, &mut last_entry_id, None, &[])
+                .poll_one_output(
+                    &function_call_id,
+                    n as i32,
+                    &mut last_entry_id,
+                    None,
+                    &retries.waiting_tokens(),
+                )
                 .await?;
 
             for item in resp.outputs {
@@ -529,7 +537,16 @@ impl ModalClient {
                 let result = item.result.ok_or_else(|| {
                     Error::build("FunctionGetOutputs item had no result".to_string())
                 })?;
-                match result_status(Some(&result)) {
+                let state = result_status(Some(&result));
+                if !retries.is_final(
+                    item.idx,
+                    item.retry_count,
+                    state,
+                    deadline.saturating_sub(started.elapsed()),
+                ) {
+                    continue;
+                }
+                match state {
                     ResultState::Success => {
                         let data = match result.data_oneof {
                             Some(DataOneof::Data(bytes)) => bytes,
@@ -548,17 +565,14 @@ impl ModalClient {
                         got.insert(item.idx, inv.decode_cbor()?);
                     }
                     ResultState::Failure(status) => {
-                        return Err(Error::build(describe_failure(
-                            "map function call",
-                            status,
-                            &result,
-                        )));
+                        return Err(invocation_failure("map function call", status, &result));
                     }
                     // Finished output with UNSPECIFIED status is unexpected; skip and
                     // keep polling rather than mis-decoding.
                     ResultState::Pending => {}
                 }
             }
+            retries.send_pending(self, started, deadline).await?;
         }
 
         // Step 5 — reassemble in input order (idx 0..N).
@@ -582,7 +596,7 @@ impl ModalClient {
         function_id: &str,
         invocation_type: FunctionCallInvocationType,
         inputs: &[(A, K)],
-    ) -> Result<String>
+    ) -> Result<(String, MapRetries)>
     where
         A: Serialize,
         K: Serialize,
@@ -619,6 +633,12 @@ impl ModalClient {
                 ..Default::default()
             });
         }
+        let mut retries = MapRetries::new(
+            invocation_type == FunctionCallInvocationType::Sync && map.sync_client_retries_enabled,
+            map.retry_policy,
+            map.function_call_jwt,
+            &items,
+        );
         let put_req = build_function_put_inputs_request(function_id, &function_call_id, items);
         let put = self
             .retry_rpc("function_put_inputs", put_req, |mut stub, req| async move {
@@ -631,7 +651,8 @@ impl ModalClient {
                 put.inputs.len()
             )));
         }
-        Ok(function_call_id)
+        retries.accept(put.inputs)?;
+        Ok((function_call_id, retries))
     }
 
     /// Fire-and-forget fan-out: open a MAP call and enqueue all N inputs, returning
@@ -659,22 +680,27 @@ impl ModalClient {
                 "spawn_map called with zero inputs".to_string(),
             ));
         }
-        let function_call_id = self
+        let (function_call_id, _) = self
             .open_map_and_enqueue(function_id, FunctionCallInvocationType::Async, inputs)
             .await?;
         Ok((function_call_id, n))
     }
 }
 
-/// Reassemble a by-`idx` output map into a `Vec` in INPUT ORDER (idx `0..n`).
-///
-/// The ordering guarantee of [`ModalClient::map_cbor`] lives here: outputs arrive
-/// tagged with their input ordinal (`FunctionGetOutputsItem.idx`) in COMPLETION
-/// order, are accumulated into a `BTreeMap<idx, R>`, then popped `0,1,..,n-1`. This
-/// is the Rust-`Vec` form of Python's reorder buffer (parallel_map.py:556-577).
-///
-/// Returns an error (rather than panicking) if any index in `0..n` is missing — a
-/// defensive guard; `map_cbor` only calls this once `got.len() == n`.
+// The adapter controls repr(exc). Inspect the failed result only after retry
+// handling, never normal response data or arbitrary traceback text.
+fn invocation_failure(context: &str, status: GenericStatus, result: &GenericResult) -> Error {
+    if status == GenericStatus::Failure {
+        if let Some(raw) = result
+            .exception
+            .strip_prefix("modal-rust:function-error:v1:")
+        {
+            return Error::Handler(raw.to_owned());
+        }
+    }
+    Error::build(describe_failure(context, status, result))
+}
+
 /// Turn a finished result into the call's [`Invocation`], or the error a failed
 /// result stands for.
 fn into_invocation(result: GenericResult, data_format: DataFormat) -> Result<Invocation> {
@@ -693,17 +719,22 @@ fn into_invocation(result: GenericResult, data_format: DataFormat) -> Result<Inv
             };
             Ok(Invocation { data, data_format })
         }
-        ResultState::Failure(status) => Err(Error::build(describe_failure(
-            "function call",
-            status,
-            &result,
-        ))),
+        ResultState::Failure(status) => Err(invocation_failure("function call", status, &result)),
         ResultState::Pending => Err(Error::build(
             "function call output had no finished result".to_string(),
         )),
     }
 }
 
+/// Reassemble a by-`idx` output map into a `Vec` in INPUT ORDER (idx `0..n`).
+///
+/// The ordering guarantee of [`ModalClient::map_cbor`] lives here: outputs arrive
+/// tagged with their input ordinal (`FunctionGetOutputsItem.idx`) in COMPLETION
+/// order, are accumulated into a `BTreeMap<idx, R>`, then popped `0,1,..,n-1`. This
+/// is the Rust-`Vec` form of Python's reorder buffer (parallel_map.py:556-577).
+///
+/// Returns an error (rather than panicking) if any index in `0..n` is missing — a
+/// defensive guard; `map_cbor` only calls this once `got.len() == n`.
 fn reassemble_in_order<R>(mut got: std::collections::BTreeMap<i32, R>, n: usize) -> Result<Vec<R>> {
     let mut out = Vec::with_capacity(n);
     for i in 0..n {
@@ -723,6 +754,33 @@ fn reassemble_in_order<R>(mut got: std::collections::BTreeMap<i32, R>, n: usize)
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn only_a_tagged_failure_identifies_a_rust_handler_error() {
+        let marker = "modal-rust:function-error:v1:opaque";
+        let result = GenericResult {
+            status: GenericStatus::Success as i32,
+            data_oneof: Some(DataOneof::Data(codec::encode(&marker).unwrap())),
+            exception: marker.into(),
+            ..Default::default()
+        };
+        let success = into_invocation(result.clone(), DataFormat::Cbor).unwrap();
+        assert_eq!(success.decode_cbor::<String>().unwrap(), marker);
+        for (status, exception) in [
+            (GenericStatus::Terminated, marker.to_owned()),
+            (GenericStatus::Failure, format!("RuntimeError('{marker}')")),
+        ] {
+            let failure = GenericResult {
+                status: status as i32,
+                exception,
+                ..result.clone()
+            };
+            assert!(matches!(
+                into_invocation(failure, DataFormat::Cbor),
+                Err(Error::Build(_))
+            ));
+        }
+    }
 
     #[test]
     fn invocation_decode_rejects_non_cbor() {

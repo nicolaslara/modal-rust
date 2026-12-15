@@ -63,6 +63,34 @@ class WrapperTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "missing required run wrapper config env"):
             spec.loader.exec_module(module)
 
+    def test_oversize_error_keeps_a_parseable_failure(self):
+        module = load_wrapper()
+        failure = json.dumps({"ok": False, "error": {
+            "kind": "function_error", "message": "failed", "details": "x" * (2 * 1024 * 1024)}})
+        module._dispatch = lambda *_: failure
+        with self.assertRaises(module._RustHandlerError) as raised:
+            module.handler("fetch", "{}")
+        error = json.loads(raised.exception.args[0])["error"]
+        self.assertIn("details omitted", error["message"])
+        self.assertIsNone(error["details"])
+
+    def test_only_handler_failures_raise_for_modal(self):
+        module = load_wrapper()
+        module._build = lambda env: None
+        failure = json.dumps({"ok": False, "error": {
+            "kind": "function_error", "message": "failed", "details": {"code": 42}}})
+        for serve, path in [("0", "_run_one_shot"), ("1", "_run_serve")]:
+            with self.subTest(serve=serve), mock.patch.dict(os.environ, {"MODAL_RUST_SERVE": serve}):
+                with mock.patch.object(module, path, return_value=failure) as call:
+                    with self.assertRaises(module._RustHandlerError) as raised:
+                        module.handler("fetch", "{}")
+                    self.assertEqual(repr(raised.exception), "modal-rust:function-error:v1:" + failure)
+                    call.assert_called_once()
+                for passthrough in [failure.replace("function_error", "decode_error"),
+                                    '{"ok":true,"value":"function_error"}']:
+                    with mock.patch.object(module, path, return_value=passthrough):
+                        self.assertEqual(module.handler("fetch", "{}"), passthrough)
+
     def test_handler_builds_then_execs_runner_one_shot(self):
         # The legacy cold one-shot path (serve disabled) stays byte-identical: build
         # once, then exec a fresh `modal_runner --entrypoint .. --input-file ..`.

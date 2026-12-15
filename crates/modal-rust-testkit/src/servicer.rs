@@ -342,7 +342,7 @@ impl ModalClient for MockServicer {
             .map(|item| gen::FunctionPutInputsResponseItem {
                 idx: item.idx,
                 input_id: format!("in-{}", item.idx),
-                input_jwt: String::new(),
+                input_jwt: format!("in-{}-jwt", item.idx),
             })
             .collect();
         self.log.push(RecordedRequest::FunctionPutInputs(req));

@@ -140,6 +140,11 @@ impl From<RunnerError> for Error {
 #[cfg(feature = "client")]
 impl From<modal_rust_sdk::Error> for Error {
     fn from(e: modal_rust_sdk::Error) -> Self {
+        if let modal_rust_sdk::Error::Handler(raw) = &e {
+            if let Some(err) = crate::remote::handler_error(raw) {
+                return Error::Runner(err);
+            }
+        }
         Error::Sdk(e)
     }
 }

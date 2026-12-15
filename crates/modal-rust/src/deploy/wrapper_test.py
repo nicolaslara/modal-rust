@@ -44,7 +44,7 @@ def envelope_for(entrypoint, input_json):
             "kind": "decode_error", "message": "bad input", "backtrace": "SECRET-TRACE"}})
     if entrypoint == "boom":
         return json.dumps({"ok": False, "error": {
-            "kind": "handler_error", "message": "kaboom", "backtrace": "SECRET-TRACE"}})
+            "kind": "function_error", "message": "kaboom", "backtrace": "SECRET-TRACE"}})
     return json.dumps({"ok": True, "value": entrypoint})
 
 args = sys.argv[1:]
@@ -189,12 +189,37 @@ class WrapperTest(unittest.TestCase):
                          {"kind": "decode_error", "message": "bad input"})
         self.assertNotIn("SECRET-TRACE", resp.body)
 
+    def test_oversize_error_keeps_a_parseable_failure(self):
+        self.load()
+        module = self.w
+        failure = json.dumps({"ok": False, "error": {
+            "kind": "function_error", "message": "failed", "details": "x" * (2 * 1024 * 1024)}})
+        module._dispatch = lambda *_: failure
+        with self.assertRaises(module._RustHandlerError) as raised:
+            module.handler("fetch", "{}")
+        error = json.loads(raised.exception.args[0])["error"]
+        self.assertIn("details omitted", error["message"])
+        self.assertIsNone(error["details"])
+
+    def test_function_error_reaches_modal(self):
+        self.load()
+        for serve in ("0", "1"):
+            with self.subTest(serve=serve):
+                os.environ["MODAL_RUST_SERVE"] = serve
+                with self.assertRaises(self.w._RustHandlerError) as raised:
+                    self.w.handler("boom", "{}")
+                tag = "modal-rust:function-error:v1:"
+                self.assertTrue(repr(raised.exception).startswith(tag))
+                error = json.loads(repr(raised.exception)[len(tag):])["error"]
+                self.assertEqual(error["message"], "kaboom")
+                self.assertNotIn("SECRET-TRACE", str(raised.exception))
+
     def test_web_handler_error_is_500_and_redacted(self):
         self.load()
         resp = self.call_web("boom", b'{"a": 6}')
         self.assertEqual(resp.status_code, 500)
         self.assertEqual(json.loads(resp.body),
-                         {"kind": "handler_error", "message": "kaboom"})
+                         {"kind": "function_error", "message": "kaboom"})
         self.assertNotIn("SECRET-TRACE", resp.body)
 
     # --- snapshot prime (strict default / best-effort opt-in) ------------------

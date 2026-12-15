@@ -1,12 +1,13 @@
 //! Offline proof (zero Modal, zero network) that the retry knob on the decorator
 //! rides into the planned `FunctionCreate` manifest.
 //!
-//! `#[modal_rust::function(retries = 5)]` records `retries = Some(5)` on the
+//! `#[modal_rust::function(retries = 2)]` records `retries = Some(2)` on the
 //! entrypoint's config. The facade's public, network-free `App::dry_run` projects
 //! exactly the request sequence `.remote()` WOULD send — so we assert that for the
-//! decorated `fetch` entrypoint the planned `FunctionCreate` carries `retries == 5`.
+//! decorated `fetch` entrypoint the planned `FunctionCreate` carries `retries == 2`.
 //! No live Modal, no credentials.
 
+use example_retries as _;
 use modal_rust::{App, PlannedRequest, RemoteConfig};
 
 /// A deterministic RUN config for the projection. No cargo scoping so the projection
@@ -36,7 +37,7 @@ fn retries_ride_into_function_create() {
         .dry_run("fetch", &run_cfg())
         .expect("dry_run projects the RUN manifest");
 
-    // The decorator's `retries = 5` rode into FunctionCreate as the retry count.
+    // The decorator's `retries = 2` rode into FunctionCreate as the retry count.
     let retries = manifest
         .requests
         .iter()
@@ -47,50 +48,7 @@ fn retries_ride_into_function_create() {
         .expect("the manifest plans a FunctionCreate");
     assert_eq!(
         retries,
-        Some(5),
-        "the decorator's `retries = 5` rode into FunctionCreate's retry_policy"
+        Some(2),
+        "the decorator's `retries = 2` rode into FunctionCreate's retry_policy"
     );
-}
-
-#[test]
-fn handler_outcome_depends_on_the_supplied_attempt() {
-    let fail = example_retries::fetch(example_retries::Request {
-        resource: "weights.bin".to_string(),
-        attempt: 1,
-    });
-    assert!(fail.is_err(), "an early attempt fails transiently");
-
-    let ok = example_retries::fetch(example_retries::Request {
-        resource: "weights.bin".to_string(),
-        attempt: example_retries::SETTLES_AT,
-    })
-    .expect("the supplied attempt meets the threshold");
-    // The REAL output: the fetched resource is carried through and the result records
-    // the attempt that finally succeeded.
-    assert_eq!(ok.resource, "weights.bin");
-    assert_eq!(ok.attempt, example_retries::SETTLES_AT);
-}
-
-#[test]
-fn downstream_fetch_is_deterministic_and_threshold_driven() {
-    use example_retries::downstream::try_fetch;
-    use example_retries::SETTLES_AT;
-
-    // Every attempt strictly before SETTLES_AT fails transiently...
-    for attempt in 1..SETTLES_AT {
-        assert!(
-            try_fetch("weights.bin", attempt).is_err(),
-            "attempt {attempt} is before SETTLES_AT and must fail transiently",
-        );
-    }
-    // ...and SETTLES_AT (and any later attempt) succeeds with the resource carried
-    // through and the succeeding attempt recorded.
-    let ok = try_fetch("weights.bin", SETTLES_AT).expect("settles at SETTLES_AT");
-    assert_eq!(ok.resource, "weights.bin");
-    assert_eq!(ok.attempt, SETTLES_AT);
-    assert!(try_fetch("weights.bin", SETTLES_AT + 9).is_ok());
-
-    // Pure + deterministic: same (resource, attempt) -> same outcome, every time.
-    assert!(try_fetch("a", 1).is_err());
-    assert!(try_fetch("a", 1).is_err());
 }

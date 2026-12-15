@@ -143,6 +143,14 @@ for diagnostics. Standard output belongs to the protocol.
 | `encode_error` | Output serialization failed |
 | `panic` | The runner caught an unwinding panic. `.local()` calls the handler directly and can unwind into your caller. |
 
+For ordinary remote calls, both adapters report `function_error` to Modal
+as a failed attempt. [Configured retries](../examples/retries) reuse the
+same input. Other runner error kinds travel as response data. The final
+handler error crosses Modal's exception channel, so keep messages and
+details free of secrets. At 2 MiB or more including the adapter tag, the
+adapter omits details and marks the message as shortened. An incomplete
+exception payload surfaces as a client error.
+
 The CLI exits with 0 for a successful envelope and 1 for a failed envelope.
 Build, transport and credential failures may occur before any envelope exists.
 

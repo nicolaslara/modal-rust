@@ -243,10 +243,8 @@ run "timeout-and-cache: timeout + cache ride through inventory (cargo test)" 'te
 run "cpu-memory: cpu + memory ride through inventory (cargo test)" 'test result: ok' \
   "cargo test -q -p example-cpu-memory 2>&1"
 
-# The retry count configures failures visible to Modal.
-# Proven OFFLINE via cargo test (tests/manifest.rs): asserts `retries == 5` rides
-# into the FunctionCreate manifest's retry_policy.
-run "retries: retry count rides through inventory (cargo test)" 'test result: ok' \
+# Exercise the planned policy, same-input recovery and exhausted retries.
+run "retries: handler recovery for unary and mapped calls" 'test result: ok' \
   "cargo test -q -p example-retries 2>&1"
 
 # The schedule test checks metadata only.
