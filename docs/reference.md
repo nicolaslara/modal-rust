@@ -126,6 +126,28 @@ for your own binaries and tests.
 | [Run for side effects](../examples/spawn-map-foreach) | `.for_each(inputs)` waits and discards outputs. `.spawn_map(inputs)` returns after submission. |
 | [Inspect a deployment](../examples/deploy-and-call) | `App::dry_run` and `dump_deploy_manifest` project requests offline. They cannot establish remote behavior. |
 
+## Streaming maps
+
+The [fan-out driver](../examples/fan-out-map#streaming-results) checks each
+reading against its original document. Use `.map_stream(inputs, limit, order)?`
+on a function or typed call. This requires the `client` feature in the current
+checkout. The published 0.1.0-alpha.4 release has the batch method only.
+
+Call `.next().await` to pull the next `(index, result)`. The index starts at
+zero. Each `Result` belongs to one input. You can log an error and keep
+polling. The stream returns `None` after all results have been yielded.
+
+| Method or order | Submission and delivery |
+| --- | --- |
+| `.map(inputs).await` | One batch. Collects the full vector in input order. |
+| `MapOrder::Input` | Independent calls. Later results wait for earlier inputs and count toward the bound. |
+| `MapOrder::Completion` | Independent calls. Yields results as soon as the client receives them. |
+
+The limit must be positive. The stream pulls from an iterator as slots open.
+It makes one remote call per item, so it sends more requests than a batch.
+Each call has its own deadline. Keep polling to drive work. Dropping the
+stream stops further submission. Calls already accepted by Modal may finish.
+
 ## Storage and credentials
 
 Use [named secrets](../examples/secrets) for credentials. `required_keys`

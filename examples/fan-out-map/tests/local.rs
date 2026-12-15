@@ -68,3 +68,19 @@ fn plain_fn_is_directly_callable() {
     assert_eq!(r.words, 450);
     assert_eq!(r.minutes, 3); // ceil(450 / 200) = 3
 }
+
+#[tokio::test]
+async fn stream_reports_each_disconnected_input_without_losing_its_index() {
+    use modal_rust::{Error, MapOrder};
+    let app = App::local();
+    let mut results = app
+        .function("analyze")
+        .map_stream::<_, Reading, _>(docs(), 2, MapOrder::Input)
+        .unwrap();
+    for index in 0..3 {
+        let (actual, result) = results.next().await.unwrap();
+        assert_eq!(actual, index);
+        assert!(matches!(result, Err(Error::NotConnected(_))));
+    }
+    assert!(results.next().await.is_none());
+}

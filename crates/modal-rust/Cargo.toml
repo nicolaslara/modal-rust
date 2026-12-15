@@ -23,7 +23,7 @@ default = []
 # `deploy`/`call`, `remote_envelope`/`call_envelope`, AND the offline
 # `dry_run`/`dump_deploy_manifest` dump (offline, but it compiles against SDK
 # spec/planning TYPES). The `modal-rust` CLI enables this for you.
-client = ["dep:modal-rust-sdk", "dep:base64", "tokio/sync"]
+client = ["dep:modal-rust-sdk", "dep:base64", "dep:futures-util", "tokio/sync"]
 # Opt-in live Modal round-trip test for `.remote()`. Gated so the no-CUDA CI box
 # NEVER runs it; enable locally with `--features live`. Now REQUIRES `client` (the
 # live tests do real `.remote()`/`deploy`/`connect`).
@@ -40,6 +40,7 @@ testkit = ["client"]
 [dependencies]
 # OPTIONAL: pulled in only by the `client` feature (was unconditional). A crate that
 # only authors `#[function]`s + uses `.local()` never links tonic/hyper/prost/reqwest.
+futures-util = { version = "0.3", default-features = false, features = ["std"], optional = true }
 modal-rust-sdk     = { path = "../modal-rust-sdk", version = "0.1.0-alpha.4", optional = true }
 modal-rust-runtime = { path = "../modal-rust-runtime", version = "0.1.0-alpha.4" }
 # Re-exported so users can spell `#[modal_rust::function]` (see lib.rs caveat).

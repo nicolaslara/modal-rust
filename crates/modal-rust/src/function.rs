@@ -7,7 +7,9 @@
 //! `add(AddInput{a:40,b:2})` yields `AddOutput{sum:42}`, identical to the CLI
 //! runner.
 
-use crate::{Error, HandlerFn, Result};
+use crate::{Error, HandlerFn, MapItem, MapOrder, MapStream, Result};
+#[cfg(feature = "client")]
+use futures_util::Stream;
 
 /// A handle to a single registered entrypoint of an [`App`](crate::App).
 ///
@@ -400,6 +402,38 @@ where
         I: IntoIterator<Item = In>,
     {
         Err(Error::client_feature(".map()"))
+    }
+
+    /// Stream complete inputs through [`Function::map_stream`]. As with
+    /// [`TypedCall::map`], the arguments used to select the function only
+    /// determine its input and output types.
+    #[cfg(feature = "client")]
+    pub fn map_stream<I>(
+        self,
+        inputs: I,
+        max_in_flight: usize,
+        order: MapOrder,
+    ) -> Result<MapStream<impl Stream<Item = MapItem<Out>> + Unpin + use<'a, In, Out, I>>>
+    where
+        I: IntoIterator<Item = In>,
+    {
+        self.app
+            .function(self.name)
+            .map_stream(inputs, max_in_flight, order)
+    }
+
+    /// Requires the `client` feature.
+    #[cfg(not(feature = "client"))]
+    pub fn map_stream<I>(
+        self,
+        _inputs: I,
+        _max_in_flight: usize,
+        _order: MapOrder,
+    ) -> Result<MapStream<std::iter::Empty<MapItem<Out>>>>
+    where
+        I: IntoIterator<Item = In>,
+    {
+        Err(Error::client_feature(".map_stream()"))
     }
 
     /// Map complete inputs via

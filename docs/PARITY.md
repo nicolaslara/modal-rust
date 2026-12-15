@@ -2,7 +2,7 @@
 
 Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
-multipart uploads, streaming map results, or Sandboxes.
+multipart uploads or Sandboxes.
 
 **Scope, 2026-12-14.** This compares the user-facing library and CLI in
 [`modal-rust` 0.1.0-alpha.4](../crates/modal-rust/Cargo.toml) with the
@@ -21,7 +21,8 @@ lists implemented operations. A generated protocol method alone does not count.
 | `f.remote(a, b)` | `app.f(a, b).remote().await?` | Builds from local source in an ephemeral Function on a cache miss. Requires `client`. |
 | `Function.from_name(...).remote(...)` | `App::call` or `modal-rust call` | Looks up a deployed Rust entrypoint. The adapter expects an entrypoint name and JSON input. Arbitrary Python functions have a different calling convention. |
 | `f.spawn(...)`, `call.get()` | `.spawn().await?`, `.get(None).await?` | Rust waits up to the configured default plus a buffer. Use `.cancel(false)` to request cancellation. The high-level handle cannot be reconstructed from a call ID. |
-| `f.map(...)` | `.map(inputs).await?` | Rust buffers all inputs, submits one batch and collects an ordered vector. No completion-order iterator or `return_exceptions` option. A handler error after retries stops collection. |
+| `f.map(...)` | `.map(inputs).await?` | Rust buffers all inputs, submits one batch and collects an ordered vector. A handler error after retries stops collection. |
+| `f.map(..., order_outputs=False, return_exceptions=True)` | [`.map_stream(inputs, limit, MapOrder::Completion)?`](reference.md#streaming-maps) | This checkout yields indexed results, including errors. `MapOrder::Input` preserves order. Each item runs as an independent call. Python uses one map call. |
 | `f.starmap(...)` | `.starmap(inputs)` | Rust delegates to `map`. Each item must already be a complete input, such as `add::Input { a, b }`. There is no positional tuple expansion. |
 | `f.for_each(...)` | `.for_each(inputs).await?` | Rust collects and checks the results before discarding them. |
 | `f.spawn_map(...)` | `.spawn_map(inputs).await?` | [Python returns `None`](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/parallel_map.py#L1201-L1207). Rust returns a handle after submission. Its `get` polls index zero. The low-level `ModalClient::get_by_call_raw` accepts a call ID and index. |
@@ -159,7 +160,7 @@ Arbitrary pickled Python objects are outside that contract.
 ## Priorities
 
 1. Extend uploads to multipart transfers.
-2. Support streaming maps and broader object operations.
+2. Reduce the number of requests for streaming maps and broaden object support.
 
 The [roadmap](ROADMAP.md) tracks acceptance criteria. The
 [execution model](reference.md#execution-model) explains which work runs

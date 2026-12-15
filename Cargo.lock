@@ -3220,6 +3220,7 @@ dependencies = [
  "base64 0.22.1",
  "example-add",
  "example-add-macro",
+ "futures-util",
  "inventory",
  "modal-rust",
  "modal-rust-macros",

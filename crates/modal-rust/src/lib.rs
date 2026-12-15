@@ -135,6 +135,7 @@ pub(crate) mod dict;
 mod dump;
 mod error;
 mod function;
+mod map_stream;
 #[cfg(feature = "client")]
 mod queue;
 mod registration;
@@ -161,6 +162,7 @@ pub use dict::Dict;
 pub use dump::{Manifest, MountRole, PlannedRequest, RunMode};
 pub use error::{Error, Result};
 pub use function::{Function, FunctionCall, TypedCall, TypedFunctionCall};
+pub use map_stream::{MapItem, MapOrder, MapStream};
 #[cfg(feature = "client")]
 pub use queue::Queue;
 // Typed Volume handle (upload surface) — client-gated like Dict/Queue.

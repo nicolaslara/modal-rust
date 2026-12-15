@@ -415,6 +415,10 @@ else
     "RUN_REMOTE=1 cargo run -q -p example-fan-out-map --bin fan_out_map" \
     'remote .map([..]) over 3 docs (results in input order):' \
     'intro -> 8 words, 1 min'
+  live "fan-out-map: live stream with two calls in flight (CPU)" \
+    "RUN_REMOTE=1 cargo run -p example-fan-out-map --bin fan_out_map -- --stream" \
+    'input 0 -> 8 words' \
+    'streamed 3 documents'
 
   # LIVE (CPU): background-jobs fires the job with .spawn() and polls the handle.
   live "background-jobs: live .spawn() + .get(timeout) (CPU)" \

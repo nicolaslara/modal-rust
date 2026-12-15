@@ -154,9 +154,9 @@ How to scale one function across many inputs and run work in the background.
 
 ### fan-out-map
 
-Embarrassingly-parallel scale-out with `.map()`: one `#[function]` mapped over N
-inputs returns `Vec<Out>` in input order. `analyze` reads a document and returns
-word count + reading time.
+`analyze` returns the word count and reading time of each document. Use
+`.map()` for an ordered vector or [`.map_stream()`](fan-out-map#streaming-results)
+to process indexed results as they arrive with two calls in flight.
 
 ```bash
 cd examples/fan-out-map
