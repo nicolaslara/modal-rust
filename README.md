@@ -94,7 +94,8 @@ can submit work while another call waits for a result. The published
   memory. The published 0.1.0-alpha.4 client requires inline payloads.
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
-- **Check the limitations** on [payloads and cancellation](crates/modal-rust-sdk/README.md#known-invocation-limits).
+- **Cancel explicitly.** A wait timeout leaves a [background job](examples/background-jobs) running.
+- **Check the limitations** on [payloads and wait deadlines](crates/modal-rust-sdk/README.md#known-invocation-limits).
 - **Schedule zero-argument functions.** Deploying a [scheduled job](examples/scheduled-job)
   activates recurring, billable calls. Use `run` for a single invocation.
 

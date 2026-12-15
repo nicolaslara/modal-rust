@@ -104,11 +104,10 @@ tracks the acceptance criteria.
    batch of individually inline arguments can still hit a request size limit.
    For [large inputs](../../docs/reference.md#function-payloads), budget memory
    for the encoded bytes as well as your data.
-4. **Retries lack complete safety and cancellation semantics.** Transport retries
-   do not retain an idempotency key, so a lost enqueue response can lead to
-   duplicate work. There is no public remote call cancellation API. Deadline
-   checks happen between awaited operations, so they do not enforce a hard cap
-   on an in-flight request.
+4. **Local deadlines stop waiting.** Use `cancel_function_call(id, false)` to
+   request remote cancellation. Passing `true` may terminate other inputs
+   in the same containers. A unary request keeps one key across transport
+   retries. Deduplication depends on server support.
 5. **Runner calls serialize within an adapter.** The run and deploy adapters
    hold a lock through each request and reply, including restart and fallback.
    See the [overlap check](../../docs/PARITY.md#concurrent-inputs).

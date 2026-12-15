@@ -16,6 +16,7 @@ name = "modal_rust_sdk"
 live = []
 
 [dependencies]
+uuid = { version = "1", features = ["v4"] }
 # gRPC stack — versions MATCH the proven modal-rs stack so the vendored proto compiles cleanly.
 # default-features = false + explicit client features DROPS the axum (server) dependency.
 # tls-webpki-roots IN ADDITION to native: slim container images ship no

@@ -2,7 +2,7 @@
 
 Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
-multipart uploads, streaming map results, remote cancellation or Sandboxes.
+multipart uploads, streaming map results, or Sandboxes.
 
 **Scope, 2026-12-14.** This compares the user-facing library and CLI in
 [`modal-rust` 0.1.0-alpha.4](../crates/modal-rust/Cargo.toml) with the
@@ -20,7 +20,7 @@ lists implemented operations. A generated protocol method alone does not count.
 | `f.local(a, b)` | `app.f(a, b).local()?` | Rust serializes the input and dispatches in process. A panic can unwind into your caller. |
 | `f.remote(a, b)` | `app.f(a, b).remote().await?` | Builds from local source in an ephemeral Function on a cache miss. Requires `client`. |
 | `Function.from_name(...).remote(...)` | `App::call` or `modal-rust call` | Looks up a deployed Rust entrypoint. The adapter expects an entrypoint name and JSON input. Arbitrary Python functions have a different calling convention. |
-| `f.spawn(...)`, `call.get()` | `.spawn().await?`, `.get(None).await?` | Rust waits up to the configured default plus a buffer. No public remote cancellation. The high-level handle cannot be reconstructed from a call ID. |
+| `f.spawn(...)`, `call.get()` | `.spawn().await?`, `.get(None).await?` | Rust waits up to the configured default plus a buffer. Use `.cancel(false)` to request cancellation. The high-level handle cannot be reconstructed from a call ID. |
 | `f.map(...)` | `.map(inputs).await?` | Rust buffers all inputs, submits one batch and collects an ordered vector. No completion-order iterator or `return_exceptions` option. A handler error after retries stops collection. |
 | `f.starmap(...)` | `.starmap(inputs)` | Rust delegates to `map`. Each item must already be a complete input, such as `add::Input { a, b }`. There is no positional tuple expansion. |
 | `f.for_each(...)` | `.for_each(inputs).await?` | Rust collects and checks the results before discarding them. |
@@ -75,7 +75,10 @@ Make side effects safe to repeat. A lost enqueue response can cause a
 [transport retry](../crates/modal-rust-sdk/src/ops/transport.rs).
 A broken pipe or empty reply can also make the adapter replay a request
 in a fresh process. Dropping a future or reaching a local poll deadline
-does not cancel the remote operation.
+does not cancel the remote operation. Use [`call.cancel(false)`](../examples/background-jobs)
+to request cancellation on a backend with input plane support. Passing `true` may interrupt other inputs in the
+same containers. Each unary request carries its own idempotency key across
+transport retries. Deduplication depends on the server honoring that key.
 
 ### Scheduled functions
 
@@ -155,8 +158,8 @@ Arbitrary pickled Python objects are outside that contract.
 
 ## Priorities
 
-1. Preserve retry keys, bound waits and add cancellation.
-2. Support large payloads, streaming maps and broader object operations.
+1. Extend uploads to multipart transfers.
+2. Support streaming maps and broader object operations.
 
 The [roadmap](ROADMAP.md) tracks acceptance criteria. The
 [execution model](reference.md#execution-model) explains which work runs

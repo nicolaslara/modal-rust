@@ -16,7 +16,6 @@ use crate::error::Result;
 use crate::ops::payload::PayloadLimits;
 use crate::proto::api::modal_client_client::ModalClientClient;
 use crate::proto::api::{AppGetOrCreateRequest, ObjectCreationType};
-use crate::retry::retry_unary;
 
 /// The inner stub type: the generated gRPC client over a TLS channel with the
 /// auth interceptor applied. Exposed via [`ModalClient::inner_mut`] so the `ops`
@@ -152,13 +151,13 @@ impl ModalClient {
             deployment_name: self.config.environment_or_default().to_string(),
             object_creation_type: ObjectCreationType::Unspecified as i32,
         };
-        let stub = self.stub();
-        let resp = retry_unary("environment_get_or_create", || {
-            let mut stub = stub.clone();
-            let req = req.clone();
-            async move { Ok(stub.environment_get_or_create(req).await?.into_inner()) }
-        })
-        .await?;
+        let resp = self
+            .retry_rpc(
+                "environment_get_or_create",
+                req,
+                |mut stub, req| async move { stub.environment_get_or_create(req).await },
+            )
+            .await?;
         Ok(resp
             .metadata
             .and_then(|m| m.settings)
@@ -186,12 +185,8 @@ impl ModalClient {
     /// `warning` / `server_warnings` are advisory; the deprecated
     /// `image_builder_version` field is ignored (resolved from config instead).
     pub async fn client_hello(&mut self) -> Result<()> {
-        // Clone the (cheap, Arc-backed) stub per attempt so the retried future
-        // owns its borrow — `retry_unary`'s `FnMut` cannot hold `&mut self.inner`.
-        let stub = &self.inner;
-        let _resp = retry_unary("client_hello", || {
-            let mut stub = stub.clone();
-            async move { Ok(stub.client_hello(()).await?.into_inner()) }
+        self.retry_rpc("client_hello", (), |mut stub, req| async move {
+            stub.client_hello(req).await
         })
         .await?;
         Ok(())
@@ -217,13 +212,11 @@ impl ModalClient {
             environment_name,
             object_creation_type: ObjectCreationType::CreateIfMissing as i32,
         };
-        let stub = &self.inner;
-        let resp = retry_unary("app_get_or_create", || {
-            let mut stub = stub.clone();
-            let req = req.clone();
-            async move { Ok(stub.app_get_or_create(req).await?.into_inner()) }
-        })
-        .await?;
+        let resp = self
+            .retry_rpc("app_get_or_create", req, |mut stub, req| async move {
+                stub.app_get_or_create(req).await
+            })
+            .await?;
 
         Ok(resp.app_id)
     }

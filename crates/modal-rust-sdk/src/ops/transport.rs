@@ -9,11 +9,8 @@
 //! per-window transient retry). This module extracts each into ONE helper so the
 //! call sites stop copy-pasting the boilerplate.
 //!
-//! These helpers change NO wire bytes: [`retry_rpc`](ModalClient::retry_rpc) issues
-//! the identical request through the identical [`retry_unary`], and
-//! [`enqueue_pipelined`](ModalClient::enqueue_pipelined) /
-//! [`poll_one_output`](ModalClient::poll_one_output) build the SAME requests via the
-//! SAME `build_*_request` builders the inlined code did.
+//! Each logical unary request carries its own idempotency key. Transport retries
+//! reuse it so a server can recognize a replay after a lost response.
 
 use std::future::Future;
 
@@ -54,13 +51,21 @@ impl ModalClient {
     ) -> Result<Resp>
     where
         Req: Clone,
-        F: Fn(ModalClientStub, Req) -> Fut,
+        F: Fn(ModalClientStub, tonic::Request<Req>) -> Fut,
         Fut: Future<Output = std::result::Result<tonic::Response<Resp>, tonic::Status>>,
     {
         let stub = self.stub();
+        let key = uuid::Uuid::new_v4()
+            .to_string()
+            .parse::<tonic::metadata::MetadataValue<_>>()
+            .expect("UUID is ASCII");
+        let mut attempt = 0u32;
         retry_unary(name, || {
             let stub = stub.clone();
-            let req = req.clone();
+            let mut req = tonic::Request::new(req.clone());
+            req.metadata_mut().insert("x-idempotency-key", key.clone());
+            req.metadata_mut().insert("x-retry-attempt", attempt.into());
+            attempt += 1;
             let fut = rpc(stub, req);
             async move { Ok(fut.await?.into_inner()) }
         })
@@ -75,12 +80,8 @@ impl ModalClient {
     /// ([`spawn_raw`](ModalClient::spawn_raw)); `invocation_type` distinguishes them
     /// (`Sync` vs `Async`).
     ///
-    /// CARE: both `FunctionMap` and the fallback `FunctionPutInputs` enqueue, so a
-    /// retry could double-enqueue. For v0 the run path only invokes the idempotent
-    /// `add` and reads exactly ONE output, so a duplicate enqueue is observably
-    /// harmless — we retry on transient like Python (which relies on server-side
-    /// input dedup). A non-idempotent user function would need a server idempotency
-    /// token before enabling this generally.
+    /// The map and fallback enqueue are distinct requests with separate keys.
+    /// Deduplication depends on the server honoring each key.
     pub(crate) async fn enqueue_pipelined(
         &self,
         function_id: &str,
