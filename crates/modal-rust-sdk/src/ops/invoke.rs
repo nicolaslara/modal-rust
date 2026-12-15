@@ -138,6 +138,19 @@ pub(crate) fn build_function_get_outputs_request(
     }
 }
 
+async fn bounded<T>(
+    deadline: Duration,
+    op: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(deadline, Box::pin(op))
+        .await
+        .map_err(|_| {
+            Error::deadline(format!(
+                "no output within {deadline:?}, remote work may still be running"
+            ))
+        })?
+}
+
 impl ModalClient {
     /// Invoke `function_id` with CBOR-encoded `args` (a serializable positional
     /// tuple) and `kwargs` (a serializable map), returning the decoded result `R`.
@@ -163,7 +176,7 @@ impl ModalClient {
     }
 
     /// Like [`invoke_cbor`](Self::invoke_cbor) but with an explicit wall-clock
-    /// `deadline` for the output poll. The RUN path passes its function's
+    /// `deadline` for enqueue and output polling. The RUN path passes its function's
     /// container timeout here so the client keeps polling while the cold in-body
     /// `cargo build` runs (the default 600s is far too short for a first build).
     pub async fn invoke_cbor_with_deadline<A, K, R>(
@@ -199,9 +212,22 @@ impl ModalClient {
             .await
     }
 
-    /// Like [`invoke_raw`](Self::invoke_raw) but with an explicit output-poll
+    /// Like [`invoke_raw`](Self::invoke_raw) but with an explicit enqueue and poll
     /// `deadline` (see [`invoke_cbor_with_deadline`](Self::invoke_cbor_with_deadline)).
     pub async fn invoke_raw_with_deadline(
+        &mut self,
+        function_id: &str,
+        args_serialized: Vec<u8>,
+        deadline: Duration,
+    ) -> Result<Invocation> {
+        bounded(
+            deadline,
+            self.invoke_inner(function_id, args_serialized, deadline),
+        )
+        .await
+    }
+
+    async fn invoke_inner(
         &mut self,
         function_id: &str,
         args_serialized: Vec<u8>,
@@ -214,8 +240,7 @@ impl ModalClient {
 
         // Steps 1+2 — UNARY+SYNC FunctionMap with the input pipelined, then the fix-#3
         // FunctionPutInputs fallback when the server did not enqueue it. See
-        // [`ModalClient::enqueue_pipelined`] for the shared sequence + the
-        // double-enqueue caveat (idempotent `add`; poll reads exactly ONE output).
+        // [`ModalClient::enqueue_pipelined`] for transport retry semantics.
         let call = self
             .enqueue_pipelined(function_id, invocation, item)
             .await?;
@@ -237,7 +262,7 @@ impl ModalClient {
 
     /// Long-poll `FunctionGetOutputs` (api.proto:4247), advancing `last_entry_id`,
     /// until an output for the call arrives; decode its terminal `GenericResult`.
-    /// Gives up after `deadline` wall-clock with a clear "no output" build error.
+    /// Gives up after `deadline` wall-clock with a deadline error.
     ///
     /// `index` selects WHICH output:
     /// - `None` — read the next available output, unfiltered (the single-input
@@ -431,7 +456,7 @@ impl ModalClient {
         // Steps 1+2 — UNARY+ASYNC FunctionMap with the input pipelined, then the
         // fix-#3 FunctionPutInputs fallback. Same shared sequence as `.remote()` but
         // ASYNC (Python `spawn`, _functions.py:1878); see
-        // [`ModalClient::enqueue_pipelined`] for the double-enqueue caveat.
+        // [`ModalClient::enqueue_pipelined`] for transport retry semantics.
         let function_call_id = self
             .enqueue_pipelined(function_id, invocation, item)
             .await?
@@ -465,8 +490,29 @@ impl ModalClient {
         index: i32,
         deadline: Duration,
     ) -> Result<Invocation> {
-        self.poll_outputs_indexed(function_call_id, Some(index), deadline)
-            .await
+        bounded(
+            deadline,
+            self.poll_outputs_indexed(function_call_id, Some(index), deadline),
+        )
+        .await
+    }
+
+    /// Request cancellation of a spawned call. Terminating its containers may
+    /// interrupt unrelated inputs. An acknowledgment can race with completion.
+    pub async fn cancel_function_call(
+        &self,
+        function_call_id: &str,
+        terminate_containers: bool,
+    ) -> Result<()> {
+        let req = crate::proto::api::FunctionCallCancelRequest {
+            function_call_id: function_call_id.to_owned(),
+            terminate_containers,
+            function_id: None,
+        };
+        self.retry_rpc("function_call_cancel", req, |mut stub, req| async move {
+            stub.function_call_cancel(req).await
+        })
+        .await
     }
 
     /// Fan-out N inputs under ONE map call and return their decoded envelopes in
@@ -481,6 +527,20 @@ impl ModalClient {
     /// fail-fast collect form (`return_exceptions = false`): the first remote
     /// failure surfaces immediately.
     pub async fn map_cbor<A, K, R>(
+        &mut self,
+        function_id: &str,
+        inputs: &[(A, K)],
+        deadline: Duration,
+    ) -> Result<Vec<R>>
+    where
+        A: Serialize,
+        K: Serialize,
+        R: DeserializeOwned,
+    {
+        bounded(deadline, self.map_inner(function_id, inputs, deadline)).await
+    }
+
+    async fn map_inner<A, K, R>(
         &mut self,
         function_id: &str,
         inputs: &[(A, K)],

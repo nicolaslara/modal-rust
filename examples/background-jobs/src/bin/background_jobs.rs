@@ -91,6 +91,11 @@ async fn run_live_spawn(job: Job, expected: &JobResult) -> Result<(), Box<dyn st
     // the result. This is the fire-and-forget step.
     let handle = app.function("run_job").spawn(job).await?;
     println!("spawn: job fired -> handle {}", handle.function_call_id());
+    if std::env::var("CANCEL_JOB").as_deref() == Ok("1") {
+        handle.cancel(false).await?;
+        println!("cancellation requested");
+        return Ok(());
+    }
 
     // … in a real app you would go do other work here while the job runs …
 

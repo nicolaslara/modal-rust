@@ -315,12 +315,31 @@ impl ModalClient for MockServicer {
         }))
     }
 
+    async fn function_call_cancel(
+        &self,
+        request: Request<gen::FunctionCallCancelRequest>,
+    ) -> Result<Response<()>, Status> {
+        self.log
+            .push(RecordedRequest::FunctionCallCancel(request.into_inner()));
+        Ok(Response::new(()))
+    }
+
     /// Invoke step 1: open a call → `fc-1`, ECHOING each pipelined input back so the
     /// SDK skips the fix-#3 `FunctionPutInputs` fallback and goes straight to poll.
     async fn function_map(
         &self,
         request: Request<gen::FunctionMapRequest>,
     ) -> Result<Response<gen::FunctionMapResponse>, Status> {
+        let key = request
+            .metadata()
+            .get("x-idempotency-key")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or_default();
+        self.log
+            .map_keys
+            .lock()
+            .expect("map log poisoned")
+            .push(key.to_owned());
         let req = request.into_inner();
         if let Some(f) = &self.responses.on_function_map {
             let resp = f(&req)?;
@@ -836,7 +855,6 @@ impl ModalClient for MockServicer {
     unary function_async_invoke(gen::FunctionAsyncInvokeRequest) -> gen::FunctionAsyncInvokeResponse;
     unary function_bind_params(gen::FunctionBindParamsRequest) -> gen::FunctionBindParamsResponse;
     unary function_blob_get(gen::BlobGetRequest) -> gen::BlobGetResponse;
-    unary function_call_cancel(gen::FunctionCallCancelRequest) -> ();
     unary function_call_count(gen::FunctionCallCountRequest) -> gen::FunctionCallCountResponse;
     unary function_call_fetch(gen::FunctionCallFetchRequest) -> gen::FunctionCallFetchResponse;
     unary function_call_from_id(gen::FunctionCallFromIdRequest) -> gen::FunctionCallFromIdResponse;

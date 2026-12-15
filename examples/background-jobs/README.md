@@ -49,3 +49,20 @@ during `get`. See the [size limits](../../docs/reference.md#function-payloads).
 
 Modal credentials configured (`modal token new`). Run `modal-rust doctor --rust`
 to check your environment first.
+
+## Request cancellation
+
+On a configured test backend, submit one job and ask Modal to cancel it.
+
+```bash
+RUN_REMOTE=1 CANCEL_JOB=1 cargo run --locked -p example-background-jobs --bin background_jobs
+```
+
+The example prints `cancellation requested` after the server acknowledges
+`handle.cancel(false)`. The job can finish before the request arrives.
+Passing `true` may interrupt other inputs in the same containers. A timeout
+on `get` or dropping the handle only ends the local wait. Retain the call
+identifier for `ModalClient::cancel_function_call` if needed later.
+
+This operation requires server support. A backend reporting a missing
+input plane region rejected the request. The job may still be running.

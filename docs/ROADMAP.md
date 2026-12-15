@@ -2,11 +2,12 @@
 
 For current support, see the [Python SDK comparison](PARITY.md).
 
-## Open: invocation correctness (Go SDK comparison, 2026-10-21)
+## Invocation correctness
 
-The original comparison used the Go SDK. The duplicate-execution and
-deadline risks below come from inspecting the code. Their frequency on
-Modal is unknown.
+These changes address the four issues found in the Go client comparison.
+[Cancellation](../examples/background-jobs#request-cancellation) needs a
+server that supports it. The [live test](../workpads/ergonomics/cancellation/knowledge.md)
+saw the same missing input plane region error in Rust and Python.
 
 ### 1. Concurrent calls through one `App`
 
@@ -36,28 +37,14 @@ inline results, and transfer failures. The
 [background job example](../examples/background-jobs#large-payloads) checks
 a 3 MiB round trip. Multipart uploads and streaming transfers remain open.
 
-### 4. Make retries safe and cancellation and deadlines explicit
+### 4. Request cancellation and bound waits
 
-Transport retries lack the stable idempotency key Go retains across attempts.
-A lost response after a successful enqueue can therefore create duplicate work.
-There is no public remote-call cancellation operation. Retry and invocation
-deadlines are checked between awaited operations; an in-flight request can
-outlive the advertised limit. See
-[`ops/transport.rs`](../crates/modal-rust-sdk/src/ops/transport.rs),
-[`retry.rs`](../crates/modal-rust-sdk/src/retry.rs), and
-[`ops/invoke.rs`](../crates/modal-rust-sdk/src/ops/invoke.rs).
-
-Acceptance criteria:
-
-- Generate one idempotency key per logical remote procedure call (RPC), preserve
-  it across transport retries, and use distinct keys for independent calls.
-  Test a server that accepts an enqueue and loses the response before retry.
-- Expose explicit remote call cancellation, including the container-termination
-  option. Document the difference between stopping a local wait and cancelling
-  remote execution; dropping a future must not imply remote cancellation.
-- Enforce the remaining deadline across requests, polling, and backoff. Test a
-  stalled request and a timeout shorter than the usual 55-second output poll.
-  Report wait expiry separately from function execution failure.
+The [client](../crates/modal-rust-sdk/src/ops/transport.rs) retains an
+idempotency key across transient retries of each unary request. The
+[tests](../crates/modal-rust-sdk/tests/call_control.rs) simulate a lost
+response and a stalled request. An elapsed wait leaves the remote job
+alone. [Explicit cancellation](../examples/background-jobs) can proceed
+while the same client is polling.
 
 ---
 

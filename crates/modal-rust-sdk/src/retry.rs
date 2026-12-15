@@ -11,13 +11,12 @@
 //! [`retry_transient`] retries ONLY when the error is transient
 //! ([`Error::is_transient`]). Real errors — auth, invalid argument, in-band build
 //! or function failure — propagate on the FIRST occurrence; they are never masked
-//! and never retried into a timeout. The RPCs we wrap are idempotent for our use
-//! (Modal dedups images by content hash and mount files by sha; precreate/create
-//! reconcile by id; get/from_name are reads) so re-sending a request after a
-//! dropped response is safe — mirroring the Python client's assumptions.
+//! and never retried into a timeout.
+//! The transport supplies a stable key across attempts for server deduplication.
 
 use std::future::Future;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use crate::error::Result;
 
@@ -59,7 +58,7 @@ impl Default for RetryPolicy {
 ///
 /// Non-transient errors propagate on the first occurrence (auth, invalid
 /// argument, in-band build/function failure) — they are NEVER retried or masked.
-/// On exhaustion (attempt cap or deadline) the LAST error is returned unchanged
+/// A stalled attempt returns a deadline error. On retry exhaustion the last error is returned
 /// so the caller keeps the original `Status`/`Transport` for diagnostics.
 ///
 /// `op` is an `FnMut` returning a fresh `Future` each call so the wrapped RPC can
@@ -82,7 +81,12 @@ where
         // KiB, and awaiting it inline would embed it in every caller's future up the
         // async call chain; unoptimized builds then spend that size again in each
         // poll frame, which overflows a 2 MiB thread stack on the provisioning path.
-        match Box::pin(op()).await {
+        let outcome = tokio::time::timeout_at(start + policy.total_deadline, Box::pin(op()))
+            .await
+            .map_err(|_| {
+                crate::Error::deadline(format!("{name} stalled during attempt {attempt}"))
+            })?;
+        match outcome {
             Ok(v) => return Ok(v),
             Err(e) => {
                 let last_attempt = attempt >= policy.max_attempts;
@@ -163,6 +167,15 @@ mod tests {
 
     fn transient_status() -> Error {
         Error::Status(Status::new(Code::Unavailable, "connection reset"))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_in_flight_attempt_cannot_outlive_the_retry_budget() {
+        let start = tokio::time::Instant::now();
+        let result: Result<()> =
+            retry_transient("stall", RetryPolicy::default(), std::future::pending).await;
+        assert!(matches!(result, Err(Error::Deadline(_))));
+        assert_eq!(start.elapsed(), RetryPolicy::default().total_deadline);
     }
 
     #[tokio::test(start_paused = true)]

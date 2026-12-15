@@ -527,6 +527,16 @@ impl App {
             .map_err(Into::into)
     }
 
+    #[cfg(feature = "client")]
+    pub(crate) async fn remote_cancel(&self, id: &str, terminate_containers: bool) -> Result<()> {
+        let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
+        handle
+            .client
+            .cancel_function_call(id, terminate_containers)
+            .await
+            .map_err(Into::into)
+    }
+
     /// Fan-out RUN-path map: ensure the wrapper exists (same head as `.remote()`),
     /// enqueue N inputs under one map call, and return the runner envelopes in INPUT
     /// ORDER (the SDK reorders by input ordinal). [`Function::map`](crate::Function::map)

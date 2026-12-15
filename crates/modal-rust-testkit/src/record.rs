@@ -38,6 +38,7 @@ pub enum RecordedRequest {
     FunctionPrecreate(gen::FunctionPrecreateRequest),
     FunctionCreate(gen::FunctionCreateRequest),
     FunctionGet(gen::FunctionGetRequest),
+    FunctionCallCancel(gen::FunctionCallCancelRequest),
     FunctionMap(gen::FunctionMapRequest),
     FunctionPutInputs(gen::FunctionPutInputsRequest),
     FunctionRetryInputs(gen::FunctionRetryInputsRequest),
@@ -67,10 +68,16 @@ pub enum RecordedRequest {
 /// request the mock recorded.
 #[derive(Clone, Default)]
 pub struct RequestLog {
+    pub(crate) map_keys: Arc<Mutex<Vec<String>>>,
     inner: Arc<Mutex<Vec<RecordedRequest>>>,
 }
 
 impl RequestLog {
+    /// Keys for every FunctionMap attempt, including attempts with a lost response.
+    pub fn map_keys(&self) -> Vec<String> {
+        self.map_keys.lock().expect("map log poisoned").clone()
+    }
+
     /// Record one request (called by the servicer's hand-written RPCs).
     pub(crate) fn push(&self, r: RecordedRequest) {
         self.inner.lock().expect("request log poisoned").push(r);
@@ -154,6 +161,7 @@ impl_from_recorded! {
     FunctionPrecreateRequest     => FunctionPrecreate,
     FunctionCreateRequest        => FunctionCreate,
     FunctionGetRequest           => FunctionGet,
+    FunctionCallCancelRequest => FunctionCallCancel,
     FunctionMapRequest           => FunctionMap,
     FunctionPutInputsRequest     => FunctionPutInputs,
     FunctionRetryInputsRequest   => FunctionRetryInputs,

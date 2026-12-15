@@ -494,6 +494,11 @@ where
         self.call.function_call_id()
     }
 
+    /// Request cancellation. See [FunctionCall::cancel] for container semantics.
+    pub async fn cancel(&self, terminate_containers: bool) -> Result<()> {
+        self.call.cancel(terminate_containers).await
+    }
+
     /// Await the spawned call's result, sugar over [`FunctionCall::get`]. Decodes
     /// to the pinned `Out` type.
     #[cfg(feature = "client")]
@@ -509,6 +514,22 @@ where
 }
 
 impl FunctionCall<'_> {
+    /// Request cancellation of this call. Passing true may also interrupt
+    /// other inputs in the same containers. A call may already have completed.
+    /// A local timeout or dropping a future never requests cancellation.
+    #[cfg(feature = "client")]
+    pub async fn cancel(&self, terminate_containers: bool) -> Result<()> {
+        self.app
+            .remote_cancel(&self.function_call_id, terminate_containers)
+            .await
+    }
+
+    /// Requires the client feature.
+    #[cfg(not(feature = "client"))]
+    pub async fn cancel(&self, _terminate_containers: bool) -> Result<()> {
+        Err(Error::client_feature(".cancel()"))
+    }
+
     /// The spawned call's `function_call_id` (Modal's handle for the queued call).
     pub fn function_call_id(&self) -> &str {
         &self.function_call_id
