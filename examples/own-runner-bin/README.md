@@ -26,3 +26,15 @@ You can also drive the bin directly:
 
 Modal credentials configured (`modal token new`). Run `modal-rust doctor --rust`
 to check your environment first.
+
+## Check overlapping requests locally
+
+Run this from the repository root with Python 3 available.
+
+```bash
+cargo test -p own-runner-bin --test overlap
+```
+
+The test starts the Rust binary in serve mode. Two callers submit different
+log sources to each Python adapter. The test checks that each caller gets its
+own source when the child is warm, when it exits and after it restarts.

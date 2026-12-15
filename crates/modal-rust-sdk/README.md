@@ -103,9 +103,9 @@ tracks the acceptance criteria.
    duplicate work. There is no public remote call cancellation API. Deadline
    checks happen between awaited operations, so they do not enforce a hard cap
    on an in-flight request.
-5. **Overlapping inputs can receive each other's replies.** The adapters
-   share one runner pipe. Keep one input per container until calls are
-   serialized or replies are correlated. See the [offline check](../../docs/PARITY.md#concurrent-inputs).
+5. **Runner calls serialize within an adapter.** The run and deploy adapters
+   hold a lock through each request and reply, including restart and fallback.
+   See the [overlap check](../../docs/PARITY.md#concurrent-inputs).
 6. **Schedules are configuration only.** The [deployed adapter](../modal-rust/src/deploy/wrapper.py)
    expects two arguments. A timer supplies none.
 

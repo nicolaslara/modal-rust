@@ -80,9 +80,9 @@ Rust code talks to Modal or inspects a dry run. The CLI already enables it.
 
 ## Before deploying
 
-- **Keep one input per container.** Overlapping calls can receive each
-  other's results through the shared runner. Use `.map()` across containers.
-  [See the offline reproduction](docs/PARITY.md#concurrent-inputs).
+- **Use separate containers for parallel execution.** Each adapter handles
+  [one runner request at a time](docs/PARITY.md#concurrent-inputs).
+  Redeploy existing apps to pick up the fix for crossed replies.
 - **Plan for repeat execution.** A lost reply can cause a replay. A handler's
   `Err` travels as response data, so `retries` alone cannot recover it.
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
