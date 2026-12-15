@@ -3,6 +3,8 @@
 [`Embedder`](src/lib.rs) uses `#[enter]` to initialize a model once per
 runner process. Its [model](src/embedding.rs) hashes character trigrams into
 eight dimensions. It needs no downloads or accelerator hardware.
+The command-line tool generates the runner from this library. Only the
+[custom runner example](../own-runner-bin) ships a binary named `modal_runner`.
 
 ## Test locally
 
