@@ -6,6 +6,7 @@ baked at IMAGE-BUILD time, and RETURNS the one-line JSON envelope verbatim (the
 facade parses it).
 """
 import json, os, subprocess, sys
+import threading
 
 # Baked at IMAGE-BUILD time; never rebuilt. The env override exists ONLY so
 # wrapper_test.py can exercise this module against a fake runner (H3); deployed
@@ -17,6 +18,7 @@ _RUNNER = os.environ.get("MODAL_RUST_RUNNER", "/app/modal_runner")
 # reused for the container's lifetime. ADDITIVE: the per-call envelope contract is
 # unchanged and the cold one-shot fallback stays byte-identical.
 _SERVE = None
+_REQUEST_LOCK = threading.Lock()
 
 
 def _serve_enabled():
@@ -57,6 +59,13 @@ def _run_one_shot(entrypoint, input_json):
 
 
 def handler(entrypoint, input_json):
+    # Replies carry no request ID. The same caller must own startup, the
+    # entire pipe exchange and any fallback using the shared input file.
+    with _REQUEST_LOCK:
+        return _exchange(entrypoint, input_json)
+
+
+def _exchange(entrypoint, input_json):
     if not _serve_enabled():
         return _run_one_shot(entrypoint, input_json)
     global _SERVE

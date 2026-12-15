@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 
 _CONFIG_ENV = "MODAL_RUST_RUN_CONFIG_JSON_B64"
 _DEFAULT_REMOTE_SRC = "/src"
@@ -29,6 +30,7 @@ _BUILT = False
 # (serve just frames the same request + the SAME one-line envelope over a pipe), and
 # the cold one-shot fallback (`_run_one_shot`) stays byte-identical to before.
 _SERVE = None
+_REQUEST_LOCK = threading.Lock()
 
 # Lock files regenerate; excluding them avoids stale-lock churn in the archive.
 _PACK_EXCLUDES = [
@@ -424,6 +426,13 @@ def _run_describe(env):
 
 
 def handler(entrypoint, input_json):
+    # Replies carry no request ID. The same caller must own startup, the
+    # entire pipe exchange and any fallback using the shared input file.
+    with _REQUEST_LOCK:
+        return _exchange(entrypoint, input_json)
+
+
+def _exchange(entrypoint, input_json):
     env = _env()
     _build(env)
     # S2 describe sentinel: after the normal build (which populates the runner-binary

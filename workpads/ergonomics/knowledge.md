@@ -282,6 +282,10 @@ The denominator includes deprecated `max_inputs` and excludes the private
 
 ### Dispatch checks
 
+Run the historical reproduction below only on [f88a7c7](https://github.com/nicolaslara/modal-rust/commit/f88a7c7).
+It assumes the second caller can enter during a pending read. For current
+code use the [overlap regression](runner-replies/knowledge.md).
+
 The [run adapter](../../crates/modal-rust/src/remote/wrapper.py) and
 [deploy adapter](../../crates/modal-rust/src/deploy/wrapper.py) each use
 a shared child. This local check preloads a real runner, bypasses remote

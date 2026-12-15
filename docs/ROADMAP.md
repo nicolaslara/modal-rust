@@ -1,16 +1,9 @@
 # modal-rust roadmap
 
 For current support, see the [Python SDK comparison](PARITY.md).
-The following two dispatch issues take priority over adding features.
 
 ## Open adapter issues
 
-- **Correlate concurrent replies.** Both adapters can give a caller another
-  input's result. [Offline reproduction](PARITY.md#concurrent-inputs).
-  Reject unsupported concurrency or serialize the full request and response
-  exchange. Include process startup and fallback in the design. Test two
-  overlapping callers against both adapters and verify each receives its own
-  result, including after a child restart.
 - **Handle timer calls.** The deployed adapter [requires two arguments](PARITY.md#scheduled-functions).
   Reject incompatible schedules at registration or supply a zero-argument
   adapter bound to one entrypoint. Test a timer invocation through the

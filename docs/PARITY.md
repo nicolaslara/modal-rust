@@ -38,21 +38,18 @@ and [invocation client](../crates/modal-rust-sdk/src/ops/invoke.rs).
 
 ### Concurrent inputs
 
-**Keep one input per container for ordinary runner calls.** Use `.map()`
-across containers for parallel work. The Rust client sends
-`max_concurrent_inputs` and `target_concurrent_inputs` to Modal, as the
-[mock tests](../crates/modal-rust/tests/mock_remote.rs) verify.
-[Modal can serve synchronous inputs on separate threads](https://modal.com/docs/guide/concurrent-inputs).
+The Rust client sends `max_concurrent_inputs` and `target_concurrent_inputs`
+to Modal. [Synchronous inputs can run on separate Python threads](https://modal.com/docs/guide/concurrent-inputs).
 The [run](../crates/modal-rust/src/remote/wrapper.py) and
-[deploy](../crates/modal-rust/src/deploy/wrapper.py) adapters share a single
-child process. Neither adapter pairs a reply with its caller.
+[deploy](../crates/modal-rust/src/deploy/wrapper.py) adapters allow one caller
+at a time to access their runner. The lock covers startup, writing the input,
+reading its reply and one-shot fallback. Calls queued in one adapter wait
+for each other. Use `.map()` across containers for parallel work.
 
-An offline check used the [log aggregation runner](../examples/own-runner-bin)
-with `--serve`. A single call returned its own source in both adapters.
-Pausing caller A after writing its request, letting B write and read, then
-resuming A made **both adapters return A's source to B and B's to A**.
-This forced ordering demonstrates a possible failure. It gives no estimate
-of how often it happens on Modal.
+The [overlap test](../examples/own-runner-bin/tests/overlap.py) pauses the
+first caller after writing its request. It checks both replies with a warm
+child, during a restart and after recovery. Redeploy existing apps to pick up
+the new adapter.
 
 There is a separate client-side limit. One [Rust `App`](../crates/modal-rust/src/app.rs)
 holds a lock through invocation and polling. A pending `get` can block a
@@ -145,7 +142,7 @@ Arbitrary pickled Python objects are outside that contract.
 
 ## Priorities
 
-1. Prevent crossed replies and reject unsupported scheduled dispatch before deployment.
+1. Reject unsupported scheduled dispatch before deployment.
 2. Propagate handler failures, deduplicate retries, and support cancellation and large payloads.
 3. Allow independent calls on one app, then add streaming maps and broader object support.
 

@@ -63,7 +63,7 @@ For large builds, consider `deploy` to move compilation to the image build.
 
 - [Autoscaling](../examples/autoscaling) controls `min_containers`,
   `max_containers`, `buffer_containers` and `scaledown_window`.
-  Keep [input concurrency](PARITY.md#concurrent-inputs) at one per container.
+  Additional [concurrent inputs](PARITY.md#concurrent-inputs) wait for the same runner.
 - [Image steps](../examples/pip-apt-image) support system packages, Python
   packages and shell commands. Use `image = Image(...)` for a function or
   `RemoteConfig` and `DeployConfig` for shared defaults. On deploy the **first
