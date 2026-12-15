@@ -155,7 +155,7 @@ pub use deploy::{DeployConfig, DeployedApp, DEFAULT_DEPLOY_APP};
 // Typed Dict/Queue handles — client-gated like `App::connect` (they ARE the
 // control plane; there is no light-path surface for them).
 #[cfg(feature = "client")]
-pub use dict::Dict;
+pub use dict::{Dict, DictIter};
 // The additive, network-free dry-run / dump (the deferred P8). New types/methods —
 // the facade's run/deploy/call public signatures are unchanged.
 #[cfg(feature = "client")]

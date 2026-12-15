@@ -54,15 +54,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The live round-trip: the FUNCTION (in a container) writes the scores; the
 /// CALLER (this process) reads them back through the same Dict name.
 async fn run_live(words: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    // WRITE side: run record_scores remotely — it opens Dict::from_name and puts.
+    // WRITE side: run record_scores remotely — it opens Dict::from_name and writes the batch.
     let app = App::connect("modal-rust-dict-kv-demo").await?;
     let written: u64 = app.record_scores(words.to_vec()).remote().await?;
     println!("remote: record_scores wrote {written} entries");
 
     // READ side: this process shares NOTHING with the container except the name.
     let d = Dict::from_name(SCORES_DICT).await?;
+    let mut scores = std::collections::BTreeMap::new();
+    let mut items = d.items::<i64>().await?;
+    while let Some((word, score)) = items.next().await? {
+        scores.insert(word, score);
+    }
     for w in words {
-        let score: Option<i64> = d.get(w).await?;
+        let score = scores.get(w).copied();
         println!("dict: {} -> {:?}", w, score);
         assert_eq!(
             score,

@@ -78,7 +78,87 @@ pub(crate) async fn mock_client(server_url: String) -> Result<sdk::ModalClient> 
     Ok(sdk::ModalClient::from_config(config).await?)
 }
 
+/// A lazy iterator over a Dict. Order is unspecified. Drop it to stop reading.
+pub struct DictIter<T> {
+    stream: sdk::ops::dict::DictContents,
+    decode: fn(&[u8], &[u8]) -> sdk::Result<T>,
+}
+
+impl<T> DictIter<T> {
+    /// Read and decode one entry. Returns `Ok(None)` at end of stream.
+    pub async fn next(&mut self) -> Result<Option<T>> {
+        match self.stream.next().await? {
+            Some(entry) => Ok(Some((self.decode)(&entry.key, &entry.value)?)),
+            None => Ok(None),
+        }
+    }
+}
+
 impl Dict {
+    /// Write all entries in a single request. Serialization finishes before
+    /// any request is sent. An empty batch performs no network operation.
+    pub async fn update<K: AsRef<str>, V: Serialize>(
+        &self,
+        entries: impl IntoIterator<Item = (K, V)>,
+    ) -> Result<()> {
+        let entries = entries
+            .into_iter()
+            .map(|(key, value)| {
+                Ok((
+                    pickle::encode_str_key(key.as_ref()),
+                    pickle::encode_value(&value)?,
+                ))
+            })
+            .collect::<sdk::Result<Vec<_>>>()?;
+        if !entries.is_empty() {
+            self.client
+                .lock()
+                .await
+                .dict_update(&self.dict_id, entries, false)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Stream string keys without fetching values.
+    pub async fn keys(&self) -> Result<DictIter<String>> {
+        Ok(DictIter {
+            stream: self
+                .client
+                .lock()
+                .await
+                .dict_contents(&self.dict_id, true, false)
+                .await?,
+            decode: |key, _| pickle::decode_value(key),
+        })
+    }
+
+    /// Stream values without fetching keys.
+    pub async fn values<V: DeserializeOwned>(&self) -> Result<DictIter<V>> {
+        Ok(DictIter {
+            stream: self
+                .client
+                .lock()
+                .await
+                .dict_contents(&self.dict_id, false, true)
+                .await?,
+            decode: |_, value| pickle::decode_value(value),
+        })
+    }
+
+    /// Stream key-value pairs without collecting the entire Dict in memory.
+    pub async fn items<V: DeserializeOwned>(&self) -> Result<DictIter<(String, V)>> {
+        Ok(DictIter {
+            stream: self
+                .client
+                .lock()
+                .await
+                .dict_contents(&self.dict_id, true, true)
+                .await?,
+            decode: |key, value| Ok((pickle::decode_value(key)?, pickle::decode_value(value)?)),
+        })
+    }
+
     /// Resolve the named Dict, **creating it if missing** (`CREATE_IF_MISSING` —
     /// idempotent and retry-safe). Uses the configured default environment.
     /// This is the common path, mirroring Python's `modal.Dict.from_name`.

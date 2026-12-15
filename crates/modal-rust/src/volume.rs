@@ -1,20 +1,7 @@
-//! `modal_rust::Volume` — the typed facade handle over modal.Volume (put path).
+//! Upload and download files in named V2 Volumes from the host.
 //!
-//! A Volume is a named, server-side persistent filesystem shared across
-//! functions and clients (Python parity: `modal.Volume`). Unlike
-//! [`Dict`](crate::Dict) / [`Queue`](crate::Queue), a Volume is typically
-//! write-once / read-many: this v0 facade exposes the client-side **upload**
-//! surface (`modal volume put`), which is the part a Rust program drives
-//! programmatically. Reading happens by mounting the Volume into a function.
-//!
-//! Like Dict/Queue, the handle owns its own [`sdk::ModalClient`] behind an
-//! `Arc<Mutex<…>>` (the same client-ownership shape as `App`'s `RemoteHandle`),
-//! and clones share that client.
-//!
-//! The actual byte transfer uses the V2 block-based protocol
-//! (`VolumePutFiles2`): files are split into 8 MiB content-addressed blocks
-//! streamed straight to object storage, so multi-GB weights never need to be
-//! held in memory at once. The Volume is therefore resolved as a **V2** volume.
+//! [`Volume::read_file`] collects a whole file. For large files use
+//! [`Volume::read_file_into`] to write one block at a time.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -103,6 +90,28 @@ impl Volume {
         &self.volume_id
     }
 
+    /// Download an entire file into memory.
+    pub async fn read_file(&self, remote_path: &str) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        self.read_file_into(remote_path, &mut bytes).await?;
+        Ok(bytes)
+    }
+
+    /// Download a file to a writer, for example a `tokio::fs::File`. Returns
+    /// the byte count. Discard any partial output if a block fails.
+    pub async fn read_file_into<W: tokio::io::AsyncWrite + Unpin>(
+        &self,
+        remote_path: &str,
+        output: &mut W,
+    ) -> Result<u64> {
+        Ok(self
+            .client
+            .lock()
+            .await
+            .volume_read_file_into(&self.volume_id, remote_path, output)
+            .await?)
+    }
+
     /// Upload a LOCAL file or directory into the Volume.
     ///
     /// - `local_path`: a file or a directory (uploaded recursively).
@@ -128,5 +137,21 @@ impl Volume {
             .volume_put(&self.volume_id, &files, force, |_, _| {})
             .await?;
         Ok(stats)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use modal_rust_testkit::prelude::*;
+
+    #[tokio::test]
+    async fn volume_cleanup_targets_the_resolved_id() {
+        let mock = MockModal::start().await.unwrap();
+        let client = crate::dict::mock_client(mock.url()).await.unwrap();
+        client.volume_delete("vo-probe").await.unwrap();
+        assert_eq!(
+            mock.last::<VolumeDeleteRequest>().unwrap().volume_id,
+            "vo-probe"
+        );
     }
 }

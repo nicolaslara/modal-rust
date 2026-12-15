@@ -7,8 +7,8 @@
 //! reads the scores back typed:
 //!
 //! ```text
-//! caller ──.remote()──▶ record_scores() ──put──▶ Dict "dict-kv-scores"
-//! caller ◀────────────────────────────────get──┘   (read back typed)
+//! caller ──.remote()──▶ record_scores() ──update──▶ Dict "dict-kv-scores"
+//! caller ◀────────────────────────────────items──┘   (read back typed)
 //! ```
 //!
 //! The Python interop boundary (by design): Dict keys are `&str`, and values
@@ -31,14 +31,13 @@ pub mod scoring;
 /// (writer) and the caller (reader).
 pub const SCORES_DICT: &str = "dict-kv-scores";
 
-/// Score every word and `put` it into the Dict (`word -> score`, overwriting).
+/// Score every word and write the batch in one request.
 /// Returns how many entries were written. Takes the handle as a parameter so
 /// the SAME code runs against real Modal (from [`record_scores`]) and against
 /// the in-process mock (from the offline test).
 pub async fn write_scores(d: &Dict, words: &[String]) -> anyhow::Result<u64> {
-    for w in words {
-        d.put(w.as_str(), &scoring::scrabble_score(w)).await?;
-    }
+    d.update(words.iter().map(|w| (w, scoring::scrabble_score(w))))
+        .await?;
     Ok(words.len() as u64)
 }
 

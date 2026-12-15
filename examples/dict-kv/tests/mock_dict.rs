@@ -26,6 +26,7 @@ async fn function_writes_then_caller_reads_through_the_shared_name() {
         .expect("resolve writer");
     let written = write_scores(&writer, &words).await.expect("write scores");
     assert_eq!(written, 4);
+    assert_eq!(mock.took::<DictUpdateRequest>(), 1);
 
     // READER side — the caller: a SEPARATE handle resolved from the same name
     // (CREATE_IF_MISSING is idempotent, so it lands on the same object) …
@@ -34,7 +35,13 @@ async fn function_writes_then_caller_reads_through_the_shared_name() {
         .expect("resolve reader");
     assert_eq!(reader.dict_id(), writer.dict_id());
 
-    // … reads every score back typed, plus the absent-key contract.
+    let mut items = reader.items::<i64>().await.unwrap();
+    let mut count = 0;
+    while let Some((word, score)) = items.next().await.unwrap() {
+        assert_eq!(score, scrabble_score(&word));
+        count += 1;
+    }
+    assert_eq!(count, written);
     for w in &words {
         assert_eq!(
             reader.get::<i64>(w).await.expect("get"),

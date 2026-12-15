@@ -19,7 +19,7 @@
 //!
 //! The Python interop boundary (by design): queue items round-trip with Python
 //! for PLAIN DATA (here each job is a `u64`; a Python producer would just
-//! `q.put(27)`). Pickled Python custom classes/functions do NOT interop:
+//! `q.put(27, partition="collatz")`). Pickled Python custom classes/functions do NOT interop:
 //! reading one from Rust fails with a typed codec error, never a panic.
 //!
 //! The actual math lives in [`collatz`] so this file stays the clean modal-rust
@@ -34,9 +34,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod collatz;
 
-/// The shared Queue's deployment name — the ONLY coupling between the producer
-/// (caller) and the consumer (function).
+/// The producer and consumer agree on the Queue name and partition.
 pub const JOBS_QUEUE: &str = "queue-pipeline-jobs";
+pub const JOBS_PARTITION: &str = "collatz";
 
 /// What one drain run accomplished — the consumer's typed result.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,7 +52,10 @@ pub struct DrainSummary {
 /// Producer side: enqueue the whole batch in order (ONE `QueuePut` — `values`
 /// is repeated on the wire).
 pub async fn produce(q: &Queue, jobs: &[u64]) -> anyhow::Result<()> {
-    q.put_many(jobs).await?;
+    q.partition(JOBS_PARTITION)?
+        .with_partition_ttl(Duration::from_secs(3600))?
+        .put_many(jobs)
+        .await?;
     Ok(())
 }
 
@@ -61,6 +64,7 @@ pub async fn produce(q: &Queue, jobs: &[u64]) -> anyhow::Result<()> {
 /// so the SAME code runs against real Modal (from [`drain_jobs`]) and against
 /// the in-process mock (from the offline test).
 pub async fn drain(q: &Queue, idle: Duration) -> anyhow::Result<DrainSummary> {
+    let q = q.partition(JOBS_PARTITION)?;
     let mut summary = DrainSummary {
         jobs: 0,
         total_steps: 0,

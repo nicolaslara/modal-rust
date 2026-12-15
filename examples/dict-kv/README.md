@@ -1,24 +1,19 @@
 # dict-kv
 
-Shared state through a named **`modal.Dict`**: a `#[modal_rust::function]`
-computes Scrabble word scores and writes them into
-`Dict::from_name("dict-kv-scores")`; the CALLER — a different process that
-shares nothing with the container but the NAME — opens the same Dict and reads
-every score back typed:
+[`record_scores`](src/lib.rs) computes Scrabble scores and writes them in a
+single `Dict::update` request. The [caller](src/bin/dict_kv.rs) opens
+`dict-kv-scores` by name and iterates over `items::<i64>()`. Each
+`next().await?` yields a word and its score, or `None` at the end of the stream.
 
-```text
-caller ──.remote()──▶ record_scores() ──put──▶ Dict "dict-kv-scores"
-caller ◀────────────────────────────────get──┘   (read back typed)
-```
-
-Dict handles are orchestration (they open a gRPC client), so this lib carries
-`modal-rust` with `features = ["client"]` in `[dependencies]` — same as
-`examples/orchestrate`, unlike the pure decorator examples.
+This example enables the `client` feature. Check both sides offline from
+the repository root with `cargo test -p example-dict-kv --test mock_dict`.
+Use a dedicated environment for the live driver. It deletes the named Dict
+unless you set `DICT_KV_KEEP=1`.
 
 ## Run it
 
 Invoke the writer with the `modal-rust` CLI — `record_scores` scores each word
-and `put`s `word -> score` into the named Dict, returning the entry count:
+and writes the batch to the named Dict, returning the entry count.
 
 ```bash
 cd examples/dict-kv
@@ -73,7 +68,5 @@ Pickled **Python custom classes/functions do NOT interop**: reading one from
 Rust fails with a typed codec error — never a panic, never a silent `None`.
 `get_raw`/`put_raw` are the bring-your-own-codec escape hatch.
 
-v0 surface notes: named Dicts only (`from_name`/`lookup`/`from_name_in`/
-`delete`); partitions n/a, TTL knobs, ephemeral dicts, and `keys()/values()/
-items()` iteration are deferred. Entries expire after 7 days of inactivity;
-`len()` is expensive and caps at 100,000.
+Use `keys()` or `values()` to avoid fetching the other field. Entries expire
+after 7 days of inactivity. `len()` is expensive and caps at 100,000.

@@ -11,8 +11,7 @@
 //! - `QueueGetOrCreate` — named resolve (`CREATE_IF_MISSING`) or pure lookup
 //!   (`UNSPECIFIED`).
 //! - `QueuePut` — `values` is `repeated bytes`; put / put_many are the SAME RPC
-//!   (there is no QueuePutMany). v0 always sends the default partition (empty
-//!   `partition_key`) and Python's explicit `partition_ttl` default.
+//!   (there is no QueuePutMany). The default partition uses an empty key and 24-hour expiry.
 //! - `QueueGet` — server-side blocking `timeout` + `n_values` batching are
 //!   native to the wire, but a long block never rides one gRPC deadline:
 //!   [`ModalClient::queue_get_blocking`] caps each RPC at
@@ -21,9 +20,7 @@
 //! - `QueueLen` / `QueueClear` / `QueueDelete`.
 //!
 //! Deferred (design doc §4): `QueueNextItems` (non-destructive iteration
-//! cursor), `QueueHeartbeat` (ephemeral lifecycle), partition parameters on the
-//! public surface (the builders carry them internally from day one so v1 is
-//! additive), `QueueGetById`/`QueueList`.
+//! cursor), `QueueHeartbeat` (ephemeral lifecycle), `QueueGetById`/`QueueList`.
 //!
 //! Limits to surface in facade rustdoc: 100,000 partitions × 5,000 items;
 //! 1 MiB per item; `QueueLen` is `int32` on the wire (widened to `u64`).
@@ -40,7 +37,7 @@ use crate::proto::api::{
 /// Default partition TTL sent on every `QueuePut`, in seconds. Python sends an
 /// EXPLICIT default — `partition_ttl: int = 24 * 3600` (queue.py:549, pinned
 /// 2026-06-11) — so we must send the same explicit value, never 0.
-pub(crate) const DEFAULT_PARTITION_TTL_SECONDS: i32 = 24 * 3600;
+pub const DEFAULT_PARTITION_TTL_SECONDS: i32 = 24 * 3600;
 
 /// Per-RPC cap on the server-side blocking `QueueGet` timeout, in seconds.
 /// Python: `request_timeout = 50.0  # We prevent longer ones in order to keep
@@ -63,11 +60,7 @@ pub(crate) fn build_queue_get_or_create_request(
     }
 }
 
-/// Build the `QueuePut` request — pure, no I/O. `values` are caller-encoded
-/// byte items (`repeated bytes` — put_many is the same RPC). v0 callers pass
-/// the default partition (`partition_key = b""`) and
-/// [`DEFAULT_PARTITION_TTL_SECONDS`]; the parameters exist so exposing
-/// partitions later is purely additive.
+/// Build a batch for a single partition. Values are caller-encoded.
 pub(crate) fn build_queue_put_request(
     queue_id: &str,
     values: Vec<Vec<u8>>,
@@ -100,8 +93,7 @@ pub(crate) fn build_queue_get_request(
     }
 }
 
-/// Build the `QueueLen` request — pure, no I/O. v0 callers pass the default
-/// partition and `total = false` (Python `Queue.len()` defaults).
+/// Count one partition or all partitions.
 pub(crate) fn build_queue_len_request(
     queue_id: &str,
     partition_key: &[u8],
@@ -114,9 +106,7 @@ pub(crate) fn build_queue_len_request(
     }
 }
 
-/// Build the `QueueClear` request — pure, no I/O. v0 callers pass the default
-/// partition with `all_partitions = true` (clear everything, mirroring the
-/// facade's whole-queue `clear()`).
+/// Clear one partition or all partitions.
 pub(crate) fn build_queue_clear_request(
     queue_id: &str,
     partition_key: &[u8],
@@ -166,10 +156,21 @@ impl ModalClient {
 
     /// `QueuePut` — push one or more encoded byte items onto the default
     /// partition (put and put_many are the same RPC). Sends Python's explicit
-    /// partition-TTL default. A queue-full error surfaces directly as the RPC
-    /// error (block-on-full retry is deferred, design doc §4).
+    /// partition expiry. Full queues use the bounded unary retry policy.
     pub async fn queue_put(&self, queue_id: &str, values: Vec<Vec<u8>>) -> Result<()> {
-        let req = build_queue_put_request(queue_id, values, b"", DEFAULT_PARTITION_TTL_SECONDS);
+        self.queue_put_in(queue_id, values, b"", DEFAULT_PARTITION_TTL_SECONDS)
+            .await
+    }
+
+    /// Enqueue a batch in one partition, setting its expiry from the last put.
+    pub async fn queue_put_in(
+        &self,
+        queue_id: &str,
+        values: Vec<Vec<u8>>,
+        partition: &[u8],
+        ttl_seconds: i32,
+    ) -> Result<()> {
+        let req = build_queue_put_request(queue_id, values, partition, ttl_seconds);
         self.retry_rpc("queue_put", req, |mut stub, req| async move {
             stub.queue_put(req).await
         })
@@ -188,7 +189,18 @@ impl ModalClient {
         n_values: u32,
         timeout_secs: f32,
     ) -> Result<Vec<Vec<u8>>> {
-        let req = build_queue_get_request(queue_id, n_values, timeout_secs, b"");
+        self.queue_get_in(queue_id, n_values, timeout_secs, b"")
+            .await
+    }
+
+    async fn queue_get_in(
+        &self,
+        queue_id: &str,
+        n_values: u32,
+        timeout_secs: f32,
+        partition: &[u8],
+    ) -> Result<Vec<Vec<u8>>> {
+        let req = build_queue_get_request(queue_id, n_values, timeout_secs, partition);
         let resp = self
             .retry_rpc("queue_get", req, |mut stub, req| async move {
                 stub.queue_get(req).await
@@ -214,6 +226,18 @@ impl ModalClient {
         n_values: u32,
         timeout: Option<Duration>,
     ) -> Result<Vec<Vec<u8>>> {
+        self.queue_get_blocking_in(queue_id, n_values, timeout, b"")
+            .await
+    }
+
+    /// Poll the same partition on every attempt.
+    pub async fn queue_get_blocking_in(
+        &self,
+        queue_id: &str,
+        n_values: u32,
+        timeout: Option<Duration>,
+        partition: &[u8],
+    ) -> Result<Vec<Vec<u8>>> {
         let deadline = timeout.map(|d| Instant::now() + d);
         let cap = Duration::from_secs_f32(QUEUE_GET_PER_RPC_TIMEOUT_SECS);
         loop {
@@ -222,7 +246,7 @@ impl ModalClient {
                 Some(dl) => dl.saturating_duration_since(Instant::now()).min(cap),
             };
             let values = self
-                .queue_get(queue_id, n_values, per_rpc.as_secs_f32())
+                .queue_get_in(queue_id, n_values, per_rpc.as_secs_f32(), partition)
                 .await?;
             if !values.is_empty() {
                 return Ok(values);
@@ -238,7 +262,13 @@ impl ModalClient {
     /// `QueueLen` — items in the default partition (`total = false`, the
     /// Python `Queue.len()` default). `int32` on the wire, widened to `u64`.
     pub async fn queue_len(&self, queue_id: &str) -> Result<u64> {
-        let req = build_queue_len_request(queue_id, b"", false);
+        self.queue_len_in(queue_id, Some(b"")).await
+    }
+
+    /// Count a partition, or the whole Queue for `None`.
+    pub async fn queue_len_in(&self, queue_id: &str, partition: Option<&[u8]>) -> Result<u64> {
+        let req =
+            build_queue_len_request(queue_id, partition.unwrap_or_default(), partition.is_none());
         let resp = self
             .retry_rpc("queue_len", req, |mut stub, req| async move {
                 stub.queue_len(req).await
@@ -249,7 +279,13 @@ impl ModalClient {
 
     /// `QueueClear` — remove ALL items across ALL partitions. Irreversible.
     pub async fn queue_clear(&self, queue_id: &str) -> Result<()> {
-        let req = build_queue_clear_request(queue_id, b"", true);
+        self.queue_clear_in(queue_id, None).await
+    }
+
+    /// Clear a partition, or the whole Queue for `None`.
+    pub async fn queue_clear_in(&self, queue_id: &str, partition: Option<&[u8]>) -> Result<()> {
+        let req =
+            build_queue_clear_request(queue_id, partition.unwrap_or_default(), partition.is_none());
         self.retry_rpc("queue_clear", req, |mut stub, req| async move {
             stub.queue_clear(req).await
         })

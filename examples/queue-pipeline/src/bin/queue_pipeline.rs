@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// The live pipeline: the PRODUCER (this process) enqueues; the CONSUMER (the
 /// function, in a container) drains with blocking get and returns the summary.
 async fn run_live(expected_total: u64) -> Result<(), Box<dyn std::error::Error>> {
-    // PRODUCE side: this process shares NOTHING with the container but the name.
+    // The function drains the same named partition as this producer.
     let q = Queue::from_name(JOBS_QUEUE).await?;
     example_queue_pipeline::produce(&q, &JOBS).await?;
     println!("produced {} jobs into {JOBS_QUEUE:?}", JOBS.len());

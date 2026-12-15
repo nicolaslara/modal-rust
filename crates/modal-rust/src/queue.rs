@@ -20,30 +20,21 @@
 //! Timeout convention (mirrors Python's `get(block=True, timeout=None)`
 //! defaults without a boolean):
 //!
-//! - `None` — block until an item arrives (a long-running `get` holds this
-//!   handle's client lock, so clones of the SAME handle queue behind it; use
-//!   separate handles for concurrent consumers).
+//! - `None` blocks until an item arrives. A clone can put while this call waits.
 //! - `Some(d)` — wait ~`d`, then return `Ok(None)` / `Ok(vec![])` on timeout.
 //! - `Some(Duration::ZERO)` — one non-blocking poll.
 //!
-//! Queues are app-independent in Modal, so the handle does NOT hang off
-//! [`App`](crate::App): each `Queue` owns its own [`sdk::ModalClient`] behind
-//! an `Arc<Mutex<…>>` (the same client-ownership shape as `App`'s
-//! `RemoteHandle`); handles are `Clone` (clones share the client).
-//!
-//! Semantics + limits (from the Python client, restated for Rust users):
-//! - Up to 100,000 partitions × 5,000 items; **1 MiB per item**.
-//! - v0 always uses the **default partition**, with Python's explicit 24 h
-//!   partition TTL on every put (partition parameters are deferred, additive).
+//! Clones and [`Queue::partition`] handles share a client. Each partition
+//! has its own FIFO and expires 24 hours after the last put by default.
 //! - [`Queue::delete`] (by name) and [`Queue::clear`] are irreversible.
 
 use std::sync::Arc;
 use std::time::Duration;
 
+use sdk::ops::queue::DEFAULT_PARTITION_TTL_SECONDS;
 use serde::{de::DeserializeOwned, Serialize};
-use tokio::sync::Mutex;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::sdk;
 use sdk::modal::client::ObjectCreationType;
 use sdk::pickle;
@@ -53,10 +44,11 @@ use sdk::pickle;
 /// underlying client).
 #[derive(Clone)]
 pub struct Queue {
-    /// Owned control-plane client, the same `Arc<Mutex<…>>` shape as `App`'s
-    /// `RemoteHandle`: interior mutability + single-flighting concurrent calls
-    /// from clones.
-    client: Arc<Mutex<sdk::ModalClient>>,
+    /// Queue operations clone their transport, so a blocking get must not
+    /// hold a client lock that would prevent a producer from enqueuing.
+    client: Arc<sdk::ModalClient>,
+    partition: String,
+    ttl_seconds: i32,
     /// Resolved server-side queue id (`QueueGetOrCreate`).
     queue_id: String,
     /// The deployment name the handle was resolved from (diagnostics only).
@@ -68,6 +60,7 @@ impl std::fmt::Debug for Queue {
         f.debug_struct("Queue")
             .field("name", &self.name)
             .field("queue_id", &self.queue_id)
+            .field("partition", &self.partition)
             .finish_non_exhaustive()
     }
 }
@@ -133,7 +126,9 @@ impl Queue {
             .queue_get_or_create(name, creation_type, environment)
             .await?;
         Ok(Queue {
-            client: Arc::new(Mutex::new(client)),
+            client: Arc::new(client),
+            partition: String::new(),
+            ttl_seconds: DEFAULT_PARTITION_TTL_SECONDS,
             queue_id,
             name: name.to_string(),
         })
@@ -151,9 +146,37 @@ impl Queue {
 
     // ---- typed surface (restricted-pickle codec; see module docs) ----
 
-    /// Push one value (`QueuePut`, default partition). The value is
-    /// pickle-encoded (Python-readable plain data). A queue-full error surfaces
-    /// directly as the RPC error.
+    /// Return a handle scoped to one named partition. Cloning the handle
+    /// preserves its partition and the expiry used for subsequent puts.
+    pub fn partition(&self, key: &str) -> Result<Self> {
+        if !(1..=64).contains(&key.len()) {
+            return Err(Error::config("partition key must be 1 to 64 UTF-8 bytes"));
+        }
+        Ok(Self {
+            partition: key.to_owned(),
+            ..self.clone()
+        })
+    }
+
+    /// Change the expiry set by future puts. Accepts whole seconds from
+    /// one second to 24 hours. Existing items expire with their partition.
+    pub fn with_partition_ttl(&self, ttl: Duration) -> Result<Self> {
+        if ttl.subsec_nanos() != 0
+            || !(1..=DEFAULT_PARTITION_TTL_SECONDS as u64).contains(&ttl.as_secs())
+        {
+            return Err(Error::config(
+                "partition expiry must be 1 to 86400 whole seconds",
+            ));
+        }
+        Ok(Self {
+            ttl_seconds: ttl.as_secs() as i32,
+            ..self.clone()
+        })
+    }
+
+    /// Push one value into the selected partition. The value is
+    /// pickle-encoded (Python-readable plain data). Full queues use the
+    /// bounded transport retry policy.
     pub async fn put<V: Serialize>(&self, value: &V) -> Result<()> {
         self.put_raw(vec![pickle::encode_value(value)?]).await
     }
@@ -189,16 +212,36 @@ impl Queue {
         decode_values(self.get_raw(n, timeout).await?)
     }
 
-    /// Items in the default partition. The wire is `int32` (widened to `u64`).
+    /// Count items in the selected partition.
     pub async fn len(&self) -> Result<u64> {
-        let client = self.client.lock().await;
-        client.queue_len(&self.queue_id).await.map_err(Into::into)
+        Ok(self
+            .client
+            .queue_len_in(&self.queue_id, Some(self.partition.as_bytes()))
+            .await?)
     }
 
-    /// Remove ALL items across ALL partitions. **Irreversible.**
+    /// Count items across all partitions.
+    pub async fn total_len(&self) -> Result<u64> {
+        Ok(self.client.queue_len_in(&self.queue_id, None).await?)
+    }
+
+    /// **Irreversible.** On a named partition, remove only that partition's
+    /// items. An unscoped handle clears **all partitions**. To clear only
+    /// the default partition, use [`Queue::clear_partition`].
     pub async fn clear(&self) -> Result<()> {
-        let client = self.client.lock().await;
-        client.queue_clear(&self.queue_id).await.map_err(Into::into)
+        let partition = (!self.partition.is_empty()).then_some(self.partition.as_bytes());
+        Ok(self
+            .client
+            .queue_clear_in(&self.queue_id, partition)
+            .await?)
+    }
+
+    /// Remove items in just this partition, including the default partition.
+    pub async fn clear_partition(&self) -> Result<()> {
+        Ok(self
+            .client
+            .queue_clear_in(&self.queue_id, Some(self.partition.as_bytes()))
+            .await?)
     }
 
     // ---- raw escape hatch (bring your own codec; exact bytes on the wire) ----
@@ -208,8 +251,14 @@ impl Queue {
         if values.is_empty() {
             return Ok(());
         }
-        let client = self.client.lock().await;
-        client.queue_put(&self.queue_id, values).await?;
+        self.client
+            .queue_put_in(
+                &self.queue_id,
+                values,
+                self.partition.as_bytes(),
+                self.ttl_seconds,
+            )
+            .await?;
         Ok(())
     }
 
@@ -217,9 +266,8 @@ impl Queue {
     /// RPC capped at Python's 50 s constant). Same timeout convention as
     /// [`get`](Queue::get); timeout ⇒ `Ok(vec![])`.
     pub async fn get_raw(&self, n: u32, timeout: Option<Duration>) -> Result<Vec<Vec<u8>>> {
-        let client = self.client.lock().await;
-        client
-            .queue_get_blocking(&self.queue_id, n, timeout)
+        self.client
+            .queue_get_blocking_in(&self.queue_id, n, timeout, self.partition.as_bytes())
             .await
             .map_err(Into::into)
     }

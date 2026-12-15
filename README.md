@@ -196,7 +196,8 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 | I want to… | Start here |
 | --- | --- |
 | Build my first app | [Getting started](docs/getting-started.md) |
-| Configure resources, images, caching or storage | [Command and configuration reference](docs/reference.md) |
+| Configure resources, images or caching | [Command and configuration reference](docs/reference.md) |
+| Download a Volume file, stream a Dict or partition a Queue | [Storage and credentials](docs/reference.md#storage-and-credentials) |
 | Handle results as they arrive, with a limit on active calls | [Streaming maps in this checkout](docs/reference.md#streaming-maps) |
 | Port a Python workload | [Python SDK comparison](docs/PARITY.md) |
 | Explore GPU workloads, fan-out and data sharing | [Example index](examples/README.md) |

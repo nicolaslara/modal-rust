@@ -147,13 +147,19 @@ See the [configuration reference](reference.md) for units and CLI overrides.
 | [Memory snapshots](https://modal.com/docs/guide/memory-snapshots) | [Deployed classes](../examples/snapshot-class) can prime state before CPU snapshot capture. | No GPU restore hook. Initialization can run again. |
 | [Web functions](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_partial_function.py) | [`#[endpoint]`](../examples/web-endpoint) exposes a JSON handler with optional proxy authentication. [`#[web_server]`](../examples/burn-lm-bench) exposes a port. | Deployed endpoints use HTTP only. No temporary `modal serve` URL, custom domain setting or Python web application adapters. |
 | [Images](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_image.py) | [Image builder](../crates/modal-rust-sdk/src/ops/image/render.rs) provisions Python, build context and ordered commands. | No Dockerfile importer, private registry helpers, Python dependency-file builders or `run_function`. |
-| [Volume](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/volume.py) | [`Volume::put`](../crates/modal-rust/src/volume.rs) and `modal-rust volume put` upload files and directories using version 2 blocks. Functions can read mounted files. | No typed host download, listing, commit, reload, rename, copy or delete. |
-| [Dict](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/dict.py) | [Named Dict](../crates/modal-rust/src/dict.rs) with string keys, get, put, put-if-absent, pop, contains, length, clear and delete. | No batch update, key/value iteration or ephemeral lifecycle. |
-| [Queue](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/queue.py) | [Named Queue](../crates/modal-rust/src/queue.rs) with single and batch put/get, timed polling, length, clear and delete. | Default partition only. No expiry settings, iteration, ephemeral queues or retry on full. |
+| [Volume](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/volume.py) | [V2 Volume](../crates/modal-rust/src/volume.rs) uploads files and directories. Download a whole file with `read_file` or stream to an asynchronous writer with `read_file_into`. | No high-level listing, commit/reload, rename, copy or delete. The low-level client can delete a Volume by id. |
+| [Dict](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/dict.py) | [Named Dict](../crates/modal-rust/src/dict.rs) with string keys, batch update, streaming keys/values/items, get, put, put-if-absent, pop, contains, length, clear and delete. | No ephemeral lifecycle. |
+| [Queue](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/queue.py) | [Named Queue](../crates/modal-rust/src/queue.rs) with partitions, expiry, single and batch put/get, length, clear and delete. | No non-destructive iteration, ephemeral lifecycle or configurable wait when full. |
 | [Sandboxes](https://modal.com/docs/sdk/py/latest/Sandbox) and platform management | CLI covers `doctor`, `run`, `deploy`, `call` and `volume put`. | No typed Sandbox, Cluster, tunnel, proxy, app administration, log tail, metrics or call graph support. |
 
 Python `from_name` defaults to lookup for Dict, Queue and Volume. Rust
 `from_name` **creates missing objects**. Use `lookup` to require an existing object.
+
+**Check the scope before clearing a Queue.** Python `q.clear()` clears
+the default partition. In Rust, `q.clear_partition()` clears that partition
+and an unscoped `q.clear()` removes items across **all** partitions.
+See [storage operations](reference.md#storage-and-credentials).
+
 Dict and Queue support [Python-compatible plain data](../crates/modal-rust-sdk/src/pickle.rs).
 Arbitrary pickled Python objects are outside that contract.
 

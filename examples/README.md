@@ -236,14 +236,15 @@ inline.
 
 Mount a Volume on the decorator (`volumes = ["/data=my-vol"]`), write a file, and
 read it back on the next call — persistent storage across invocations.
-`record_visit` appends to a log and returns the running count.
+`record_visit` appends to a log and returns the running count. For a V2 Volume,
+the [download example](volumes#download-from-the-host) reads a file directly on the host.
 
 ```bash
 cd examples/volumes
 modal-rust run record_visit --input '{"label":"first"}'
 ```
 
-Caveat: the Volume (`modal volume create my-vol`) must exist first. As in Python,
+Caveat: the Volume (`modal volume create my-vol --version 2`) must exist first. As in Python,
 writes are committed on container exit; concurrent writers need the usual Volume
 care.
 
@@ -455,10 +456,9 @@ Named distributed objects with a deliberate Python-interop boundary.
 
 ### dict-kv
 
-Shared state through a named `modal.Dict`: a `#[function]` writes Scrabble scores
-into `Dict::from_name("dict-kv-scores")`, and a separate caller process opens the
-same Dict by name and reads them back typed. Carries `features = ["client"]`
-because Dict handles open a gRPC client.
+A function writes Scrabble scores to `dict-kv-scores` in one `Dict::update`.
+A separate caller streams the typed entries with `items`. Both sides enable
+the `client` feature.
 
 ```bash
 cd examples/dict-kv
@@ -472,17 +472,15 @@ Caveats: **Python interop is by design but partial** — keys/values ride as
 restricted pickle, so plain data (str/int/float/bool/bytes/lists/dicts/structs)
 round-trips with Python (a Rust struct reads as a Python dict), but a pickled
 Python **custom class/function does NOT interop** (typed codec error, never a
-panic or silent `None`; `get_raw`/`put_raw` are the escape hatch). v0 surface is
-**named Dicts only** — partitions are n/a, and TTL knobs, ephemeral dicts, and
-`keys()/values()/items()` iteration are deferred. Entries expire after 7 days of
-inactivity; `len()` is expensive and caps at 100,000.
+panic or silent `None`; `get_raw`/`put_raw` are the escape hatch). Use `keys` or
+`values` to read just one field. Named Dict entries expire after 7 days of
+inactivity. `len()` is expensive and caps at 100,000.
 
 ### queue-pipeline
 
-A producer/consumer pipeline through a named `modal.Queue`: the caller
-`put_many`s jobs into `Queue::from_name("queue-pipeline-jobs")` and a `#[function]`
-consumer drains it with **blocking `get(timeout)`**, computing each job's Collatz
-stopping time. Also carries `features = ["client"]`.
+The caller enqueues jobs in the `collatz` partition of `queue-pipeline-jobs`.
+A function drains the partition with `get(timeout)` and computes each job's
+Collatz stopping time. Both sides enable the `client` feature.
 
 ```bash
 cd examples/queue-pipeline
@@ -496,9 +494,8 @@ Caveats: the `get(timeout)` convention mirrors Python's
 `get(block=True, timeout=..)` **without** the boolean — `None` blocks forever,
 `Some(d)` waits then yields `None`, `Some(ZERO)` is one non-blocking poll. Same
 restricted-pickle interop boundary as Dict (custom Python classes do not
-interop). v0 is **named Queues, default partition only** — partition keys/TTL,
-ephemeral queues, and non-destructive `iterate()` are deferred. Limits: 5,000
-items per partition, 1 MiB per item.
+interop). The [producer](queue-pipeline/src/lib.rs) sets a one-hour expiry
+on the partition. Queues support 5,000 items per partition and 1 MiB per item.
 
 ## GPU (CUDA-only — excluded from default builds)
 
