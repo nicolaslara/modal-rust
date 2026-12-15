@@ -35,6 +35,7 @@ for limitations on concurrent inputs, retries and schedules.
 | [quickstart](#quickstart) | plain `fn` → Modal function, 3 lines | `modal-rust run` |
 | [add](#add) | hand-built registry (no macro), internals reference | `cargo run --bin add-runner` |
 | [add-macro](#add-macro) | macro twin of `add` + full decorator tour | `modal-rust run` |
+| [python-parity](#python-parity) | Compare shared inputs across Rust and Python | `cargo test` |
 | [custom-types](#custom-types) | your own structs as I/O | `modal-rust run` |
 | [orchestrate](#orchestrate) | the `App`/`Function` facade tour | `cargo run --bin orchestrate` |
 | [ways-to-call](#ways-to-call) | `.local()`/`.remote()`/`.spawn()`/`.map()` | `modal-rust run` |
@@ -111,6 +112,15 @@ manual `typed!` path.
 ```bash
 cd examples/add-macro
 modal-rust run add --input '{"a":2,"b":3}'   # => {"ok":true,"value":5}
+```
+
+### python-parity
+
+Run [versioned cases](python-parity) through the local Rust handlers.
+The example also includes instructions for comparing both SDKs directly.
+
+```bash
+cargo test -p example-python-parity --test compare -- --exact local_fixtures
 ```
 
 ### custom-types

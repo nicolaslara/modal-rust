@@ -1,0 +1,25 @@
+name: Python SDK comparison
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  local:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the pinned Python SDK
+        run: |
+          python3 -m venv "$RUNNER_TEMP/parity-python"
+          "$RUNNER_TEMP/parity-python/bin/python" -m pip install modal==1.7.0
+
+      - name: Compare local calls without credentials
+        run: |
+          PYTHON="$RUNNER_TEMP/parity-python/bin/python" cargo test --locked \
+            -p example-python-parity --test compare -- --exact python_local --ignored --nocapture

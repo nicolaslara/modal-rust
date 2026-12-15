@@ -51,7 +51,7 @@ SKIP_COVERAGE=(burn-lm-bench burn-lm-bench-client)
 covered_examples=(
   add add-macro autoscaling background-jobs burn-add cli-workflow cpu-memory
   cuda-vector-add custom-base custom-types deploy-and-call dict-kv error-handling
-  fan-out-map orchestrate own-runner-bin pip-apt-image queue-pipeline quickstart retries
+  fan-out-map orchestrate own-runner-bin pip-apt-image python-parity queue-pipeline quickstart retries
   sandbox-command scheduled-job secrets snapshot-class spawn-map-foreach stateful-class
   timeout-and-cache volumes ways-to-call web-endpoint
 )
@@ -240,6 +240,10 @@ run "volumes: check the host download command" 'download <volume> <path>' \
 # timeout_secs and the cargo-cache volume mount ride into the FunctionCreate manifest.
 run "timeout-and-cache: timeout + cache ride through inventory (cargo test)" 'test result: ok' \
   "cargo test -q -p example-timeout-and-cache 2>&1"
+
+# Shared fixtures run without credentials or a Python SDK installation.
+run "python-parity: local Rust cases" 'test local_fixtures ... ok' \
+  "cargo test -p example-python-parity --test compare -- --exact local_fixtures 2>&1"
 
 # cpu-memory — decorator-is-config: right-size compute by requesting CPU cores + RAM.
 # Proven OFFLINE via cargo test (tests/manifest.rs): asserts milli_cpu + memory_mb

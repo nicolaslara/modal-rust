@@ -4,13 +4,37 @@ Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
 multipart uploads or interactive Sandboxes.
 
-**Scope, 2026-12-14.** This compares the user-facing library and CLI in
-[`modal-rust` 0.1.0-alpha.4](../crates/modal-rust/Cargo.toml) with the
+**Scope, 2026-12-15.** This compares the user-facing library and command-line
+interface in [this checkout](../crates/modal-rust) with the
 [Modal Python software development kit (SDK) 1.7.0](https://pypi.org/project/modal/1.7.0/).
-Links below point to the release source. The Rust client separately
+The published Rust release 0.1.0-alpha.4 predates the changes described
+here. Follow the examples in this checkout to test them. The Rust client
 [identifies itself as 1.6.4](../crates/modal-rust-sdk/src/auth.rs).
-This is a source review with offline checks. The [low-level SDK inventory](../crates/modal-rust-sdk/README.md)
+The scope includes source review and the checks below. The [low-level SDK inventory](../crates/modal-rust-sdk/README.md)
 lists implemented operations. A generated protocol method alone does not count.
+
+## Reproduce the comparison
+
+The [conformance example](../examples/python-parity) runs both libraries
+against [the same JSON cases](../examples/python-parity/cases-v1.json).
+It checks exact integer values, Unicode, a domain error, ordered lists
+and repeated calls on one local class instance. The [local comparison workflow](../.github/workflows/python-parity.yml)
+uses the pinned Python SDK. The Rust side additionally checks serialized error details.
+
+[Checks on 2026-12-15](../workpads/ergonomics/conformance/knowledge.md)
+matched six local cases and five remote cases against both Python 1.7.0
+and 1.6.4. Remote calls ran on a development server.
+
+Local checks process lists one element at a time. The optional live mode
+uses each SDK's remote `map` and skips local class reuse. It compares final
+results and errors. It cannot measure attempt counts, worker placement
+or completion order.
+
+Two further devbox probes failed in both Rust and Python 1.6.4.
+[Cancellation](../workpads/ergonomics/cancellation/knowledge.md) requires an
+input plane region. The [3 MiB round trip](../workpads/ergonomics/blob-payloads/knowledge.md)
+requires a blob store reachable from the worker. The shared cases above
+do not establish either behavior.
 
 ## Calls and results
 
@@ -35,6 +59,15 @@ Compare Python [Function](https://github.com/modal-labs/modal-client/blob/py/v1.
 and [invocation client](../crates/modal-rust-sdk/src/ops/invoke.rs).
 
 ## Where behavior differs
+
+### Collecting a map
+
+A single poll can return only some of the outputs. The Rust client advances
+the cursor on each page. Like [Python](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/parallel_map.py#L435-L504),
+it keeps the output channel open during collection. After decoding every
+result it sends a zero-wait acknowledgement within the remaining deadline.
+An indexed `get` leaves other outputs available. The [regression test](../crates/modal-rust-sdk/tests/mock_ops.rs)
+returns four results out of order across two pages.
 
 ### Concurrent inputs
 

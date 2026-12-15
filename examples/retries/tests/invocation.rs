@@ -71,7 +71,10 @@ async fn exercise(resource: &str, failures: u32, mapped: bool, delegated: bool) 
                 ..Default::default()
             })
         })
-        .on_function_get_outputs(move |_| {
+        .on_function_get_outputs(move |poll| {
+            if poll.timeout == 0.0 && poll.clear_on_success {
+                return Ok(FunctionGetOutputsResponse::default());
+            }
             let attempt = count.fetch_add(1, Ordering::SeqCst);
             let mut outputs = vec![output(handler, &input, i32::from(mapped), attempt)];
             if mapped && attempt == 0 {
@@ -121,7 +124,13 @@ async fn exercise(resource: &str, failures: u32, mapped: bool, delegated: bool) 
 
     let retries = if delegated { failures.min(2) } else { 0 };
     let attempts = retries + 1;
-    assert_eq!(mock.took::<FunctionGetOutputsRequest>(), attempts as usize);
+    assert_eq!(
+        mock.requests::<FunctionGetOutputsRequest>()
+            .iter()
+            .filter(|poll| poll.timeout > 0.0)
+            .count(),
+        attempts as usize
+    );
     let requests = mock.requests::<FunctionRetryInputsRequest>();
     assert_eq!(requests.len(), retries as usize);
     let original = if mapped {
