@@ -41,6 +41,17 @@ To also run the three live shapes (`.remote()`, `.spawn()`, `.map()`):
 RUN_REMOTE=1 cargo run -p example-ways-to-call --bin ways_to_call
 ```
 
+## Concurrent calls
+
+The [driver](src/bin/ways_to_call.rs) spawns `square(7)`, then polls its
+result alongside a separate `square(6).remote()` call on the same `App`.
+`tokio::try_join!` polls both futures. It returns results in argument order,
+so the driver checks `49` for the spawned call and `36` for the other call.
+
+The first calls to a given function share its setup. Once ready, independent
+requests can be in flight together. Worker capacity determines whether their
+execution overlaps. No per-container concurrency setting is required.
+
 ## Prereqs
 
 Modal credentials configured (`modal token new`). Run `modal-rust doctor` to

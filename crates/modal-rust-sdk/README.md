@@ -85,10 +85,10 @@ The
 [roadmap's invocation section](../../docs/ROADMAP.md#open-invocation-correctness-go-sdk-comparison-2026-10-21)
 tracks the acceptance criteria.
 
-1. **Calls through one facade `App` serialize.** Its client mutex stays locked
-   throughout invocation and output polling. A pending `get()` can block another
-   spawn. One `.map()` still submits multiple inputs for remote parallel
-   execution. The low-level `ModalClient` is cloneable; the lock is in the facade.
+1. **Function setup is serialized per `App`.** First callers of an entrypoint
+   share its setup. The facade protects the cumulative set of published
+   functions. Independent calls use cloned `ModalClient` handles on one channel
+   and can overlap during invocation and polling.
 2. **Rust handler errors do not reach Modal as failed calls.** The Python adapters
    return `{"ok":false,...}` as normal response data. The facade raises a Rust
    error after receiving that successful transport result. Configuring

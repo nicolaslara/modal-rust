@@ -44,6 +44,8 @@ struct RunFunctionKey {
 /// `#[modal_rust::function]` path) or from an explicit [`Registry`] with
 /// [`App::local_with_registry`]; build a remote handle with [`App::connect`].
 /// Resolve a [`Function`] handle by entrypoint name with [`App::function`].
+/// Independent remote calls can run concurrently on one connected app.
+/// Concurrent first calls to one entrypoint share its setup.
 pub struct App {
     /// Owned registry; the ONLY field `.local()` needs.
     registry: Registry,
@@ -66,10 +68,10 @@ pub struct App {
 /// drives it through [`App::remote_invoke`]. Client-only.
 #[cfg(feature = "client")]
 struct RemoteHandle {
-    /// Interior mutability: `App::function` hands out `Function<'_>` borrowing
-    /// `&App`, but `invoke_cbor`/the ensure sequence need `&mut ModalClient`. The
-    /// `Mutex` also single-flights concurrent `.remote()` calls cleanly.
-    client: Mutex<modal_rust_sdk::ModalClient>,
+    /// Each invocation clones the client to multiplex requests on the same
+    /// channel. Waiting for an output must never block another submission.
+    client: modal_rust_sdk::ModalClient,
+    provisioning: Mutex<Provisioning>,
     /// Resolved control-plane app id. For the RUN path this is an EPHEMERAL app
     /// (`AppCreate`, GC'd on disconnect) — so `.remote()` never leaves a lingering
     /// persistent deployment. The RUN path publishes the wrapper with
@@ -88,13 +90,16 @@ struct RemoteHandle {
     /// the same entrypoint would key distinctly. Each value is a `OnceCell` so
     /// concurrent first calls to the same key single-flight create.
     function_ids: Mutex<BTreeMap<RunFunctionKey, Arc<OnceCell<String>>>>,
-    /// Cumulative published RUN functions for this ephemeral app. `AppPublish` is a
-    /// SET-STATE publish, so each per-entrypoint create re-publishes the UNION of all
-    /// functions created so far (else the prior entrypoint is de-invoked). Guarded by
-    /// its own `Mutex` so the publish set stays consistent under concurrent creates.
-    published: Mutex<crate::control_plane::Published>,
     /// RUN-path knobs (source dir, package, image, timeout, ignore set).
     config: RemoteConfig,
+}
+
+/// AppPublish replaces the full function set. Serialize setup through publication
+/// and keep the image builder version cached on this client across creates.
+#[cfg(feature = "client")]
+struct Provisioning {
+    client: modal_rust_sdk::ModalClient,
+    published: crate::control_plane::Published,
 }
 
 impl App {
@@ -268,11 +273,14 @@ impl App {
             registry,
             configs,
             remote: Some(RemoteHandle {
-                client: Mutex::new(client),
+                client: client.clone(),
+                provisioning: Mutex::new(Provisioning {
+                    client,
+                    published: crate::control_plane::Published::default(),
+                }),
                 app_id,
                 app_name: name.to_string(),
                 function_ids: Mutex::new(BTreeMap::new()),
-                published: Mutex::new(crate::control_plane::Published::default()),
                 config: run_config,
             }),
         })
@@ -379,7 +387,7 @@ impl App {
         // Invoke: two positional args (entrypoint, input_json), no kwargs. R=String
         // (the wrapper returns the runner stdout envelope verbatim).
         let empty_kwargs: std::collections::HashMap<String, ()> = std::collections::HashMap::new();
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         let envelope: String = client
             .invoke_cbor_with_deadline(
                 &function_id,
@@ -413,7 +421,17 @@ impl App {
         handle: &RemoteHandle,
         entrypoint: &str,
     ) -> Result<(String, std::time::Duration)> {
-        let mut options = self.config_for(entrypoint);
+        Self::resolve_with_options(handle, entrypoint, self.config_for(entrypoint)).await
+    }
+
+    /// The reserved describe entrypoint has explicit settings and uses the
+    /// same create and publish path as a decorated function.
+    #[cfg(feature = "client")]
+    async fn resolve_with_options(
+        handle: &RemoteHandle,
+        entrypoint: &str,
+        mut options: FunctionOptions,
+    ) -> Result<(String, std::time::Duration)> {
         // P6 cache precedence: the decorator `#[function(cache=…)]` (explicit
         // `Some(_)`) OVERRIDES the env/default base; a bare `#[function]` (`None`)
         // defers to `run_config.cache` (folded from MODAL_RUST_NO_CACHE / default ON).
@@ -446,18 +464,15 @@ impl App {
                 let mut run_config =
                     crate::remote::apply_function_image(run_config, options.image.as_deref())?;
                 run_config.options = options.clone();
-                let mut client = handle.client.lock().await;
-                // The publish set is the cumulative union across entrypoints (AppPublish
-                // REPLACES the set), so lock it across the create so each per-entrypoint
-                // create re-publishes every prior one too.
-                let mut published = handle.published.lock().await;
+                let mut state = handle.provisioning.lock().await;
+                let Provisioning { client, published } = &mut *state;
                 remote::ensure_function(
-                    &mut client,
+                    client,
                     &handle.app_id,
                     &handle.app_name,
                     entrypoint,
                     &run_config,
-                    &mut published,
+                    published,
                 )
                 .await
             })
@@ -481,7 +496,7 @@ impl App {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
         let (function_id, _deadline) = self.resolve_function(handle, entrypoint).await?;
         let empty_kwargs: std::collections::HashMap<String, ()> = std::collections::HashMap::new();
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         client
             .spawn_cbor(&function_id, &(entrypoint, input_json), &empty_kwargs)
             .await
@@ -505,7 +520,7 @@ impl App {
         let deadline = timeout.unwrap_or_else(|| {
             std::time::Duration::from_secs(handle.config.timeout_secs as u64 + 120)
         });
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         client
             .get_by_call_cbor::<String>(function_call_id, index, deadline)
             .await
@@ -531,7 +546,7 @@ impl App {
             .into_iter()
             .map(|j| ((entrypoint, j), std::collections::HashMap::new()))
             .collect();
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         client
             .map_cbor::<_, _, String>(&function_id, &inputs, deadline)
             .await
@@ -557,7 +572,7 @@ impl App {
             .into_iter()
             .map(|j| ((entrypoint, j), std::collections::HashMap::new()))
             .collect();
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         let (function_call_id, _n) = client.spawn_map_cbor(&function_id, &inputs).await?;
         Ok(function_call_id)
     }
@@ -601,56 +616,16 @@ impl App {
         // generous memory ceiling so a heavy crate can compile in-body.
         const DESCRIBE_TAG: &str = "__describe__";
         const DESCRIBE_SENTINEL: &str = "__modal_rust_describe__";
-        let mut options = FunctionOptions {
+        let options = FunctionOptions {
             memory_mb: Some(4096),
             ..FunctionOptions::default()
         };
-
-        // Single-flight the bootstrap-function create per (tag, options) exactly like
-        // `resolve_function`, but with our explicit reserved-tag options (we cannot go
-        // through `resolve_function`/`config_for`, which would resolve the real
-        // decorator config for the tag name).
-        let effective_cache = options.cache.unwrap_or(handle.config.cache);
-        let effective_timeout = options.timeout_secs.unwrap_or(handle.config.timeout_secs);
-        options.cache = Some(effective_cache);
-        options.timeout_secs = Some(effective_timeout);
-        let key = RunFunctionKey {
-            entrypoint: DESCRIBE_TAG.to_string(),
-            options: options.clone(),
-        };
-        let cell = {
-            let mut function_ids = handle.function_ids.lock().await;
-            function_ids
-                .entry(key)
-                .or_insert_with(|| Arc::new(OnceCell::new()))
-                .clone()
-        };
-        let function_id = cell
-            .get_or_try_init(|| async {
-                let run_config = handle.config.clone();
-                let mut run_config =
-                    crate::remote::apply_function_image(run_config, options.image.as_deref())?;
-                run_config.options = options.clone();
-                let mut client = handle.client.lock().await;
-                let mut published = handle.published.lock().await;
-                remote::ensure_function(
-                    &mut client,
-                    &handle.app_id,
-                    &handle.app_name,
-                    DESCRIBE_TAG,
-                    &run_config,
-                    &mut published,
-                )
-                .await
-            })
-            .await?
-            .clone();
-
-        let deadline = std::time::Duration::from_secs(effective_timeout as u64 + 120);
+        let (function_id, deadline) =
+            Self::resolve_with_options(handle, DESCRIBE_TAG, options).await?;
         // Invoke with the reserved describe sentinel; the wrapper returns the manifest
         // JSON line verbatim. Same args/kwargs SHAPE as `remote_invoke`.
         let empty_kwargs: std::collections::HashMap<String, ()> = std::collections::HashMap::new();
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         let manifest: String = client
             .invoke_cbor_with_deadline(
                 &function_id,
@@ -674,7 +649,7 @@ impl App {
         input_json: String,
     ) -> Result<String> {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         deploy::call_function(&mut client, app_name, entrypoint, input_json).await
     }
 
@@ -710,8 +685,8 @@ impl App {
         // Each decorated entrypoint becomes its OWN deployed function (object tag = the
         // entrypoint) with its OWN effective config. No divergence rejection.
         let entrypoints = self.deploy_entrypoints();
-        let mut client = handle.client.lock().await;
-        deploy::deploy_function(&mut client, &config, &entrypoints).await
+        let mut state = handle.provisioning.lock().await;
+        deploy::deploy_function(&mut state.client, &config, &entrypoints).await
     }
 
     /// Build the per-entrypoint deploy plan: one [`deploy::DeployEntrypoint`] per
@@ -765,7 +740,7 @@ impl App {
     {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
         let input_json = serde_json::to_string(&input).map_err(Error::Encode)?;
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         let envelope = deploy::call_function(&mut client, app_name, entrypoint, input_json).await?;
         crate::remote::parse_envelope::<Out>(&envelope)
     }
@@ -784,7 +759,7 @@ impl App {
         Out: serde::de::DeserializeOwned,
     {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
-        let mut client = handle.client.lock().await;
+        let mut client = handle.client.clone();
         deployed.call_with(&mut client, entrypoint, input).await
     }
 

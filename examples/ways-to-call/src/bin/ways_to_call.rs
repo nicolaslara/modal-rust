@@ -53,16 +53,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 async fn run_live_shapes() -> Result<(), Box<dyn std::error::Error>> {
     let app = App::connect("modal-rust-ways-to-call").await?;
 
-    // 2. `.remote().await` — one call: upload the crate, build it IN the Modal
-    //    function body at invoke time, run `square`, and return the typed result.
-    let one: i64 = app.square(6).remote().await?;
+    // 2 and 3. Poll the spawned job and submit a second call on the same app.
+    // Either may finish first. The tuple follows the order of the futures.
+    let call = app.square(7).spawn().await?;
+    let (spawned, one) = tokio::try_join!(call.get(None), app.square(6).remote())?;
     println!("remote: square(6) -> {one}");
     assert_eq!(one, 36);
-
-    // 3. `.spawn().await` + `.get(..)` — fire-and-forget: `.spawn()` returns a handle
-    //    immediately; `.get(None)` awaits that handle's single result later.
-    let call = app.square(7).spawn().await?;
-    let spawned: i64 = call.get(None).await?;
     println!("spawn:  square(7) -> {spawned}");
     assert_eq!(spawned, 49);
 

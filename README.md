@@ -78,6 +78,10 @@ The default library supports authoring and `.local()`. Enable
 [`client`](docs/getting-started.md#call-from-another-rust-module) when your
 Rust code talks to Modal or inspects a dry run. The CLI already enables it.
 
+In this checkout, [one connected `App`](docs/reference.md#rust-calls)
+can submit work while another call waits for a result. The published
+0.1.0-alpha.4 serializes calls through one app.
+
 ## Before deploying
 
 - **Use separate containers for parallel execution.** Each adapter handles
@@ -87,7 +91,7 @@ Rust code talks to Modal or inspects a dry run. The CLI already enables it.
   `Err` travels as response data, so `retries` alone cannot recover it.
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
-- **Check the limitations** on [payloads, cancellation and parallel calls](crates/modal-rust-sdk/README.md#known-invocation-limits).
+- **Check the limitations** on [payloads and cancellation](crates/modal-rust-sdk/README.md#known-invocation-limits).
   A [schedule](docs/PARITY.md#scheduled-functions) can be configured, but the
   adapter requires arguments that the timer does not supply.
 

@@ -5,7 +5,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/nicolaslara/modal-rust"
 readme = "README.md"
-description = "Ergonomic user-facing facade for modal-rust: App/Function handles with in-process .local() (frozen Registry) and the locked .remote()/.spawn()/.map() async surface. Re-exports modal_rust_sdk as `sdk`."
+description = "Ergonomic user-facing facade for modal-rust: App/Function handles with in-process .local() (frozen Registry) and concurrent .remote()/.spawn()/.map() calls. Re-exports modal_rust_sdk as `sdk`."
 
 [lib]
 name = "modal_rust"
@@ -63,9 +63,7 @@ toml_edit  = "0.25"
 # launcher's `async fn serve(port)` driver — must exist IN-CONTAINER, where the `client`
 # feature is OFF. So the facade always carries a small `rt-multi-thread` runtime (still
 # no tonic/hyper/prost/reqwest). The `client` feature ADDS `tokio/sync` for the
-# `RemoteHandle` `Mutex<ModalClient>`/`OnceCell<String>` + the async client ops; the base
-# `rt`/`rt-multi-thread`/`macros` already cover both the launcher and the async
-# `.remote()` surface.
+# provisioning lock and per-function cells. The launcher and calls share a runtime.
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros"] }
 
 [dev-dependencies]
