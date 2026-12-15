@@ -1,0 +1,9 @@
+[package]
+name = "example-sandbox-command"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+modal-rust = { path = "../../crates/modal-rust", features = ["client"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

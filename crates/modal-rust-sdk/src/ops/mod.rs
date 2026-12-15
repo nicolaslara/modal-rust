@@ -35,6 +35,7 @@ pub mod mount;
 pub(crate) mod payload;
 pub mod planning;
 pub mod queue;
+pub mod sandbox;
 pub mod secret;
 mod transport;
 pub mod volume;

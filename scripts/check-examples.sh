@@ -52,7 +52,7 @@ covered_examples=(
   add add-macro autoscaling background-jobs burn-add cli-workflow cpu-memory
   cuda-vector-add custom-base custom-types deploy-and-call dict-kv error-handling
   fan-out-map orchestrate own-runner-bin pip-apt-image queue-pipeline quickstart retries
-  scheduled-job secrets snapshot-class spawn-map-foreach stateful-class
+  sandbox-command scheduled-job secrets snapshot-class spawn-map-foreach stateful-class
   timeout-and-cache volumes ways-to-call web-endpoint
 )
 
@@ -275,6 +275,9 @@ run "stateful-class: load-once #[enter] + real embedding + dotted entrypoints (c
 
 run "stateful-class: doctor offline preflight (pure library, no runner bin)" 'modal-rust doctor — preflight (OFFLINE)' \
   "offline_doctor --project examples/stateful-class"
+
+run "sandbox-command: preview literal arguments offline" 'print(40 + 2)' \
+  "cargo run -q -p example-sandbox-command --bin sandbox_command"
 
 # custom-base — pick the RUN base image + install the Rust toolchain through the
 # EXPOSED build-config knobs (RemoteConfig.base_image / .install_rust, or the

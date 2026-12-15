@@ -175,6 +175,25 @@ Use `lookup` to require an existing one. Host-side access requires the
   all partitions. **An unscoped `clear` removes every partition's items.**
   On a named partition, `clear` only removes items from that partition.
 
+## Sandboxes
+
+The [Sandbox example](../examples/sandbox-command) requires the `client`
+feature. `Sandbox::create` takes an app name, an `ImageSpec`, an argument
+vector and a positive lifetime in seconds. The client creates the app if
+missing, resolves the image and sends the command directly. Shell syntax
+requires an explicit shell. No Function or project source is submitted.
+A successful creation returns an ID before the command has necessarily started.
+
+Use `poll` to check once or `wait` with a local deadline. A nonzero process
+exit is `SandboxExit::Exited(code)`. Service timeouts and termination have
+distinct outcomes. Dropping the handle or reaching a local deadline leaves
+the Sandbox running. Save `id()` to attach later using `Sandbox::from_id`.
+Use `terminate` to request shutdown and `wait` to confirm it.
+
+`stdout` and `stderr` read text from the beginning until end of stream.
+Each takes a byte limit and a local timeout. Exceeding either returns an
+error. Interactive execution and filesystem access are outside this API.
+
 ## Web and state
 
 - [`#[cls]`](../examples/stateful-class) stores the result of `#[enter]` in

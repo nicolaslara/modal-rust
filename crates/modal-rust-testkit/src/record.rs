@@ -26,6 +26,10 @@ pub enum RecordedRequest {
     /// `ClientHello` carries no fields the test needs, so it is recorded as a
     /// presence marker (count it with `mock.all_requests()`).
     ClientHello,
+    SandboxCreate(gen::SandboxCreateRequest),
+    SandboxWait(gen::SandboxWaitRequest),
+    SandboxTerminate(gen::SandboxTerminateRequest),
+    SandboxGetLogs(gen::SandboxGetLogsRequest),
     AppGetOrCreate(gen::AppGetOrCreateRequest),
     AppCreate(gen::AppCreateRequest),
     AppPublish(gen::AppPublishRequest),
@@ -152,6 +156,10 @@ macro_rules! impl_from_recorded {
 }
 
 impl_from_recorded! {
+    SandboxCreateRequest => SandboxCreate,
+    SandboxWaitRequest => SandboxWait,
+    SandboxTerminateRequest => SandboxTerminate,
+    SandboxGetLogsRequest => SandboxGetLogs,
     AppGetOrCreateRequest        => AppGetOrCreate,
     AppCreateRequest             => AppCreate,
     AppPublishRequest            => AppPublish,

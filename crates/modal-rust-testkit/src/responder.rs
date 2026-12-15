@@ -51,6 +51,10 @@ pub(crate) struct Responses {
     /// How the canned `FunctionGetOutputs` result is produced.
     pub(crate) result_mode: ResultMode,
     // Per-RPC escape hatches. One optional hook per RPC a test may want to steer.
+    pub(crate) on_sandbox_wait:
+        Option<OverrideFn<gen::SandboxWaitRequest, gen::SandboxWaitResponse>>,
+    pub(crate) on_sandbox_logs:
+        Option<OverrideFn<gen::SandboxGetLogsRequest, Vec<gen::TaskLogsBatch>>>,
     pub(crate) on_app_get_or_create:
         Option<OverrideFn<gen::AppGetOrCreateRequest, gen::AppGetOrCreateResponse>>,
     pub(crate) on_app_create: Option<OverrideFn<gen::AppCreateRequest, gen::AppCreateResponse>>,
