@@ -1,4 +1,4 @@
-//! Volume resolution — `VolumeGetOrCreate`.
+//! Volume resolution and V2 file transfers.
 //!
 //! Used by the P6 cargo build cache: resolve a persistent V2 volume by name
 //! (create-if-missing) and return its `volume_id`, for attaching to a function
@@ -14,12 +14,14 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
 use crate::proto::api::volume_put_files2_request::{Block, File as PutFile};
 use crate::proto::api::{
-    ObjectCreationType, VolumeFsVersion, VolumeGetOrCreateRequest, VolumePutFiles2Request,
+    ObjectCreationType, VolumeDeleteRequest, VolumeFsVersion, VolumeGetFile2Request,
+    VolumeGetOrCreateRequest, VolumePutFiles2Request,
 };
 use crate::retry::{jitter, RetryPolicy};
 
@@ -64,7 +66,86 @@ pub(crate) fn build_volume_get_or_create_request(
     }
 }
 
+// Signed object storage URLs contain temporary credentials.
+fn download_error(err: reqwest::Error) -> Error {
+    Error::build(format!(
+        "volume block download failed: {}",
+        err.without_url()
+    ))
+}
+
 impl ModalClient {
+    /// Permanently delete a Volume by its resolved id.
+    pub async fn volume_delete(&self, volume_id: &str) -> Result<()> {
+        let req = VolumeDeleteRequest {
+            volume_id: volume_id.to_owned(),
+            ..Default::default()
+        };
+        self.retry_rpc("volume_delete", req, |mut stub, req| async move {
+            stub.volume_delete(req).await
+        })
+        .await
+    }
+
+    /// Download a complete V2 file in block order. The caller owns the output
+    /// and must discard any partial data if a later block fails.
+    pub async fn volume_read_file_into<W: AsyncWrite + Unpin>(
+        &self,
+        volume_id: &str,
+        path: &str,
+        output: &mut W,
+    ) -> Result<u64> {
+        let req = VolumeGetFile2Request {
+            volume_id: volume_id.to_owned(),
+            path: normalize_remote(path)?,
+            client_pads_blocks: true,
+            ..Default::default()
+        };
+        let plan = self
+            .retry_rpc("volume_get_file2", req, |mut stub, req| async move {
+                stub.volume_get_file2(req).await
+            })
+            .await?;
+        if plan.start != 0
+            || plan.len != plan.size
+            || plan.get_urls.len() as u64 != plan.size.div_ceil(VOLUME_BLOCK_SIZE)
+        {
+            return Err(Error::build(
+                "VolumeGetFile2 returned an incomplete file or inconsistent block count",
+            ));
+        }
+
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(120))
+            .build()
+            .map_err(download_error)?;
+        let mut remaining = plan.size;
+        for url in plan.get_urls {
+            let expected = remaining.min(VOLUME_BLOCK_SIZE) as usize;
+            let mut response = http.get(url).send().await.map_err(download_error)?;
+            if response.status() != reqwest::StatusCode::OK {
+                return Err(Error::build(format!(
+                    "volume block GET returned {}",
+                    response.status()
+                )));
+            }
+            let mut bytes = Vec::with_capacity(expected);
+            while let Some(chunk) = response.chunk().await.map_err(download_error)? {
+                if chunk.len() > expected - bytes.len() {
+                    return Err(Error::build("volume block exceeds expected length"));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            // With client_pads_blocks the server may omit trailing zeroes in
+            // each block, including an entire zero-filled block.
+            bytes.resize(expected, 0);
+            output.write_all(&bytes).await?;
+            remaining -= expected as u64;
+        }
+        output.flush().await?;
+        Ok(plan.size)
+    }
+
     /// Resolve a persistent Volume by deployment name, creating it if missing,
     /// and return its `volume_id`.
     ///

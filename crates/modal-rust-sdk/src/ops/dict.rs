@@ -1,4 +1,4 @@
-//! modal.Dict control-plane ops — the v0 unary RPC surface.
+//! modal.Dict control-plane operations.
 //!
 //! Mirrors `modal/dict.py` over the Dict RPCs (api.proto ~4191; messages
 //! ~1252–1366). Keys and values are **opaque bytes at this layer** — the server
@@ -7,7 +7,7 @@
 //! [`crate::pickle`] (restricted-pickle, Python-interoperable); raw-byte users
 //! ride these methods directly.
 //!
-//! v0 surface (all unary, all through `retry_rpc`):
+//! Supported operations:
 //!
 //! - `DictGetOrCreate` — named resolve (`CREATE_IF_MISSING`) or pure lookup
 //!   (`UNSPECIFIED`); the `data` field is "Unused after 1.4.0" and never sent.
@@ -16,8 +16,7 @@
 //!   (`repeated DictEntry updates` + `if_not_exists`); there is no DictPut.
 //! - `DictContains` / `DictLen` / `DictClear` / `DictDelete`.
 //!
-//! Deferred (design doc §4): `DictContents` (the only streaming RPC),
-//! `DictHeartbeat` (ephemeral lifecycle), `DictGetById`/`DictList`.
+//! - `DictContents` streams keys, values, or both.
 //!
 //! Semantics to surface in facade rustdoc: entries expire after 7 days of
 //! inactivity; `DictLen` is expensive and caps at 100,000 (the wire `len` is
@@ -26,8 +25,9 @@
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
 use crate::proto::api::{
-    DictClearRequest, DictContainsRequest, DictDeleteRequest, DictEntry, DictGetOrCreateRequest,
-    DictGetRequest, DictLenRequest, DictPopRequest, DictUpdateRequest, ObjectCreationType,
+    DictClearRequest, DictContainsRequest, DictContentsRequest, DictDeleteRequest, DictEntry,
+    DictGetOrCreateRequest, DictGetRequest, DictLenRequest, DictPopRequest, DictUpdateRequest,
+    ObjectCreationType,
 };
 
 /// Build the `DictGetOrCreate` request — pure, no I/O. Mirrors
@@ -111,7 +111,40 @@ pub(crate) fn build_dict_delete_request(dict_id: &str) -> DictDeleteRequest {
     }
 }
 
+/// A server-side iterator. Reopening an interrupted stream could repeat keys.
+pub struct DictContents(tonic::Streaming<DictEntry>);
+
+impl DictContents {
+    /// Read one entry. Omitted fields contain empty bytes.
+    pub async fn next(&mut self) -> Result<Option<DictEntry>> {
+        Ok(self.0.message().await?)
+    }
+}
+
 impl ModalClient {
+    /// Request just the fields the caller intends to read.
+    pub async fn dict_contents(
+        &self,
+        dict_id: &str,
+        keys: bool,
+        values: bool,
+    ) -> Result<DictContents> {
+        if !keys && !values {
+            return Err(Error::invalid("DictContents requires keys or values"));
+        }
+        let req = DictContentsRequest {
+            dict_id: dict_id.to_owned(),
+            keys,
+            values,
+        };
+        let stream = self
+            .retry_rpc("dict_contents", req, |mut stub, req| async move {
+                stub.dict_contents(req).await
+            })
+            .await?;
+        Ok(DictContents(stream))
+    }
+
     /// Resolve a named Dict and return its `dict_id`.
     ///
     /// - `creation_type = CreateIfMissing` mirrors `Dict.from_name` —

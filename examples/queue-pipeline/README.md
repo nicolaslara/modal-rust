@@ -1,15 +1,11 @@
 # queue-pipeline
 
-A producer/consumer pipeline through a named **`modal.Queue`**: the producer
-(the caller) `put_many`s jobs — plain numbers — into
-`Queue::from_name("queue-pipeline-jobs")`; a `#[modal_rust::function]` consumer
-drains it with **blocking `get(timeout)`** and computes each job's Collatz
-stopping time, returning a typed summary:
-
-```text
-producer ──put_many──▶ Queue "queue-pipeline-jobs" ──get(timeout)──▶ drain_jobs()
-producer ◀──────────────────── DrainSummary ─────────────.remote()──┘
-```
+The [producer](src/lib.rs) enqueues numbers in the `collatz` partition of
+`queue-pipeline-jobs` and sets an expiry of one hour after the last put.
+The consumer drains that partition and computes Collatz stopping times.
+Jobs in the default partition remain available to other consumers.
+Run `cargo test -p example-queue-pipeline --test mock_queue` from the
+repository root to check this behavior offline.
 
 The timeout convention (Python's `get(block=True, timeout=..)` without the
 boolean): `None` blocks forever, `Some(d)` waits ~`d` then yields `None`,
@@ -42,10 +38,10 @@ Expected output from step 2 (the consumer drains the four jobs FIFO):
 {"ok":true,"value":{"jobs":4,"total_steps":256,"max_steps":118}}
 ```
 
-The producer shares **nothing** with the consumer but the name
-`queue-pipeline-jobs`, so any process can populate it — a Python `q.put_many([27,
-6, 97, 9])` works too (see the interop note). Drain within the idle window: a
-populated queue drains immediately.
+A Python producer can use
+`q.put_many([27, 6, 97, 9], partition="collatz", partition_ttl=3600)`
+with the same Queue. Use a dedicated environment for the live driver.
+Its cleanup deletes the entire named Queue, including other partitions.
 
 To see the **full producer + consumer pipeline in one process** (produce here,
 drain in a container, then delete the demo Queue), use the driver instead:
@@ -72,14 +68,13 @@ local: 4 jobs, 256 total steps
 
 Queue items ride the wire as restricted pickle, matching Modal's own Go/JS
 clients — so **plain data interops with Python**: a Python producer can feed
-this consumer with just `q.put(27)`, and values round-trip for str/int/float/
+this consumer with just `q.put(27, partition="collatz")`, and values round-trip for str/int/float/
 bool/bytes/lists/dicts/structs-as-dicts (a Rust struct reads as a Python dict).
 
 Pickled **Python custom classes/functions do NOT interop**: reading one from
 Rust fails with a typed codec error — never a panic, never a silent `None`.
 `get_raw`/`put_raw` are the bring-your-own-codec escape hatch.
 
-v0 surface notes: named Queues only (`from_name`/`lookup`/`from_name_in`/
-`delete`); the default partition only (partition keys/TTL knobs, ephemeral
-queues, and non-destructive `iterate()` are deferred). Limits: 5,000 items per
-partition, 1 MiB per item.
+Each partition holds up to 5,000 items, each up to 1 MiB. See the
+[storage reference](../../docs/reference.md#storage-and-credentials) for
+expiry and clearing rules.

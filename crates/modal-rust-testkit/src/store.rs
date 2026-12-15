@@ -7,9 +7,7 @@
 //! - One `BTreeMap<Vec<u8>, Vec<u8>>` per dict id — keys are matched by
 //!   **byte-equality on the serialized key**, exactly the real server's contract
 //!   (design doc §1.1), so a facade-pickled key only hits if the bytes match.
-//! - One `VecDeque<Vec<u8>>` per queue id — the DEFAULT partition only (v0
-//!   always sends an empty `partition_key`; partition routing is deferred with
-//!   the v1 surface).
+//! - One FIFO per partition. Expiry is observed on the wire, without a wall clock.
 //! - Name → id maps give `GetOrCreate` real lifecycle semantics:
 //!   `CREATE_IF_MISSING` is idempotent (same name → same id), `UNSPECIFIED`
 //!   ("just lookup") misses with `None` (the servicer maps it to
@@ -22,6 +20,8 @@
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
+type Partitions = HashMap<Vec<u8>, VecDeque<Vec<u8>>>;
+
 /// The shared mutable Dict/Queue state. See the [module docs](self).
 #[derive(Default)]
 pub(crate) struct ObjectStore {
@@ -31,8 +31,8 @@ pub(crate) struct ObjectStore {
     dicts: HashMap<String, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// Named-queue lifecycle: deployment name → resolved `qu-{n}` id.
     queue_ids: HashMap<String, String>,
-    /// Per-queue items (default partition only), FIFO.
-    queues: HashMap<String, VecDeque<Vec<u8>>>,
+    /// Partitioned FIFOs indexed by Queue id.
+    queues: HashMap<String, Partitions>,
 }
 
 impl ObjectStore {
@@ -73,7 +73,7 @@ impl ObjectStore {
         }
         self.queue_ids
             .insert(name.to_string(), candidate_id.clone());
-        self.queues.insert(candidate_id.clone(), VecDeque::new());
+        self.queues.insert(candidate_id.clone(), Partitions::new());
         Some(candidate_id)
     }
 
@@ -104,7 +104,7 @@ impl ObjectStore {
 
     /// `DictUpdate`: write the entries (in order). With `if_not_exists`, existing
     /// keys are left untouched. Returns the `created` flag: whether EVERY entry
-    /// inserted a new key (the flag the facade's `put_if_absent` reads — v0 sends
+    /// inserted a new key (the flag the facade's `put_if_absent` reads. That method sends
     /// a single entry, where this is exactly "was it inserted").
     pub(crate) fn dict_update(
         &mut self,
@@ -147,35 +147,64 @@ impl ObjectStore {
         Ok(())
     }
 
-    // ---- queue data ops (default partition; Err(()) = unknown queue id) ----
+    pub(crate) fn dict_contents(&self, dict_id: &str) -> Result<&BTreeMap<Vec<u8>, Vec<u8>>, ()> {
+        self.dicts.get(dict_id).ok_or(())
+    }
 
-    /// `QueuePut`: append the items in order (put / put_many are the same RPC).
     pub(crate) fn queue_put(
         &mut self,
         queue_id: &str,
+        partition: Vec<u8>,
         values: impl IntoIterator<Item = Vec<u8>>,
     ) -> Result<(), ()> {
-        self.queues.get_mut(queue_id).ok_or(())?.extend(values);
+        self.queues
+            .get_mut(queue_id)
+            .ok_or(())?
+            .entry(partition)
+            .or_default()
+            .extend(values);
         Ok(())
     }
 
-    /// One non-blocking `QueueGet` poll: pop up to `n` items FIFO (empty =
-    /// nothing available right now — the servicer's poll loop handles the
-    /// server-side blocking window).
-    pub(crate) fn queue_pop(&mut self, queue_id: &str, n: usize) -> Result<Vec<Vec<u8>>, ()> {
-        let queue = self.queues.get_mut(queue_id).ok_or(())?;
+    pub(crate) fn queue_pop(
+        &mut self,
+        queue_id: &str,
+        partition: &[u8],
+        n: usize,
+    ) -> Result<Vec<Vec<u8>>, ()> {
+        let Some(queue) = self.queues.get_mut(queue_id).ok_or(())?.get_mut(partition) else {
+            return Ok(vec![]);
+        };
         let take = n.min(queue.len());
         Ok(queue.drain(..take).collect())
     }
 
-    /// `QueueLen`: items in the (single, default) partition.
-    pub(crate) fn queue_len(&self, queue_id: &str) -> Result<usize, ()> {
-        Ok(self.queues.get(queue_id).ok_or(())?.len())
+    pub(crate) fn queue_len(
+        &self,
+        queue_id: &str,
+        partition: &[u8],
+        total: bool,
+    ) -> Result<usize, ()> {
+        let parts = self.queues.get(queue_id).ok_or(())?;
+        Ok(if total {
+            parts.values().map(VecDeque::len).sum()
+        } else {
+            parts.get(partition).map_or(0, VecDeque::len)
+        })
     }
 
-    /// `QueueClear`: drop all items (the queue object survives).
-    pub(crate) fn queue_clear(&mut self, queue_id: &str) -> Result<(), ()> {
-        self.queues.get_mut(queue_id).ok_or(())?.clear();
+    pub(crate) fn queue_clear(
+        &mut self,
+        queue_id: &str,
+        partition: &[u8],
+        all: bool,
+    ) -> Result<(), ()> {
+        let parts = self.queues.get_mut(queue_id).ok_or(())?;
+        if all {
+            parts.clear();
+        } else {
+            parts.remove(partition);
+        }
         Ok(())
     }
 }

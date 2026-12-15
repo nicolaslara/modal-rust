@@ -40,12 +40,12 @@ definition or generated method alone does not imply a supported high-level API.
 | Environments | Resolve the configured environment and its image-builder version through `EnvironmentGetOrCreate` | No environment administration API |
 | Images | `ImageGetOrCreate` and `ImageJoinStreaming`; registry bases, Python provisioning, wrapper modules, build contexts, apt/pip installation, shell commands, and Rust toolchain installation | A subset of Modal's image-building API; no image lookup-by-ID or deletion wrapper |
 | Function definitions | `FunctionPrecreate`, `FunctionCreate`, and `FunctionGet`; resource, timeout, retry-policy, schedule, autoscaler, checkpoint, webhook, and input-concurrency fields | Configuration support does not imply full runtime semantics; see the limits below |
-| Invocation | Synchronous calls, spawn, ordered map collection, spawn-map, and result polling through `FunctionMap`, `FunctionPutInputs`, and `FunctionGetOutputs` | Control-plane path only; no input-plane attempt routing or remote cancellation |
+| Invocation | Synchronous calls, spawn, ordered maps, spawn-map, result polling and `FunctionCallCancel` | Control-plane path. Cancellation requires server support. The facade streams independent calls |
 | Mounts | Hosted client/Python mounts and local source uploads through `MountGetOrCreate` and `MountPutFile`; Cargo dependency-closure uploads and ignore rules | Large mount files use single-part blob upload |
-| Volumes | Named resolution, function mounts, and local file/directory uploads using `VolumePutFiles2` with 8 MiB blocks | No download, listing, commit/reload, rename, copy, or deletion wrapper |
+| Volumes | Named resolution, function mounts, `VolumePutFiles2` uploads, `VolumeGetFile2` downloads and `VolumeDelete` by id | V2 file transfers only. No listing, commit/reload, rename or copy wrapper |
 | Secrets | Named lookup with required keys and creation from an environment map through `SecretGetOrCreate` | No update, delete, or list wrapper |
-| Dicts | Named lookup/create, get, put, put-if-absent, pop, contains, length, clear, and delete | No iteration, ephemeral lifecycle, or high-level batch update |
-| Queues | Named lookup/create, put/put-many, get/get-many, blocking polling, length, clear, and delete | Default partition only; no exposed partition or time-to-live settings, iteration, ephemeral lifecycle, or block-on-full put retry |
+| Dicts | Named lookup/create, get, batch update, put-if-absent, pop, contains, length, clear, delete and streaming `DictContents` | No ephemeral lifecycle |
+| Queues | Named lookup/create, single or batch put/get, blocking polling, partition selection and expiry, length, clear and delete | No non-destructive iteration, ephemeral lifecycle or configurable wait when full |
 | Blobs | `BlobCreate` and HTTP PUT for mount files and function inputs, `BlobGet` and HTTP GET for results | Buffered transfers and single-part uploads |
 | Offline planning | Image and function request projections used by the facade's dry-run/dump tools | Request inspection does not execute or validate a deployment |
 
@@ -88,8 +88,8 @@ protocol-4 bytes. Arbitrary pickled Python classes and functions are unsupported
 ## Known invocation limits
 
 The
-[roadmap's invocation section](../../docs/ROADMAP.md#open-invocation-correctness-go-sdk-comparison-2026-10-21)
-tracks the acceptance criteria.
+[roadmap's invocation section](../../docs/ROADMAP.md#invocation-correctness)
+links to the implementation and verification results.
 
 1. **Function setup is serialized per `App`.** First callers of an entrypoint
    share its setup. The facade protects the cumulative set of published

@@ -263,8 +263,7 @@ async fn queue_get_timeout_returns_none() {
 }
 
 /// `get(None)` blocks until an item arrives: a SECOND handle on the same name
-/// (separate connection — the same-handle client lock is documented to
-/// serialize clones) puts mid-wait and unblocks the consumer.
+/// (separate connection) puts mid-wait and unblocks the consumer.
 #[tokio::test]
 async fn queue_blocking_get_unblocked_by_concurrent_put() {
     let mock = MockModal::start().await.expect("mock up");
@@ -384,4 +383,144 @@ async fn python3_interop_through_facade() {
         status.success(),
         "python3 failed to load the Rust-written value"
     );
+}
+
+#[tokio::test]
+async fn dict_update_and_projected_streams_round_trip() {
+    let mock = MockModal::start().await.unwrap();
+    let dict = Dict::from_name_at("counts", mock.url()).await.unwrap();
+    dict.update(std::iter::empty::<(&str, i64)>())
+        .await
+        .unwrap();
+    assert_eq!(mock.took::<DictUpdateRequest>(), 0);
+    dict.update([("α", 10_i64), ("β", 12)]).await.unwrap();
+    assert_eq!(mock.took::<DictUpdateRequest>(), 1);
+    let req = mock.last::<DictUpdateRequest>().unwrap();
+    assert_eq!(req.updates.len(), 2);
+    assert!(!req.if_not_exists);
+    assert_eq!(dict.get::<i64>("α").await.unwrap(), Some(10));
+
+    let mut keys = dict.keys().await.unwrap();
+    let req = mock.last::<DictContentsRequest>().unwrap();
+    assert!(req.keys && !req.values);
+    let mut names = vec![];
+    while let Some(key) = keys.next().await.unwrap() {
+        names.push(key);
+    }
+    names.sort();
+    assert_eq!(names, ["α", "β"]);
+
+    let mut values = dict.values::<i64>().await.unwrap();
+    let req = mock.last::<DictContentsRequest>().unwrap();
+    assert!(req.values && !req.keys);
+    let mut counts = vec![];
+    while let Some(count) = values.next().await.unwrap() {
+        counts.push(count);
+    }
+    counts.sort();
+    assert_eq!(counts, [10, 12]);
+
+    dict.update([("α", -1_i64)]).await.unwrap();
+    let mut items = dict.items::<i64>().await.unwrap();
+    let req = mock.last::<DictContentsRequest>().unwrap();
+    assert!(req.values && req.keys);
+    let mut pairs = std::collections::BTreeMap::new();
+    while let Some((key, count)) = items.next().await.unwrap() {
+        pairs.insert(key, count);
+    }
+    assert_eq!(pairs, [("α".into(), -1), ("β".into(), 12)].into());
+
+    let mut wrong = dict.values::<String>().await.unwrap();
+    assert!(wrong.next().await.is_err());
+    dict.clear().await.unwrap();
+    assert!(dict.keys().await.unwrap().next().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn queue_named_partitions_isolate_data_and_expiry() {
+    let mock = MockModal::start().await.unwrap();
+    let root = Queue::from_name_at("jobs", mock.url()).await.unwrap();
+    let a = root
+        .partition("α")
+        .unwrap()
+        .with_partition_ttl(Duration::from_secs(60))
+        .unwrap();
+    let b = root.partition("b").unwrap();
+    a.put_many(&[1, 2]).await.unwrap();
+    let req = mock.last::<QueuePutRequest>().unwrap();
+    assert_eq!(req.partition_key, "α".as_bytes());
+    assert_eq!(req.partition_ttl_seconds, 60);
+    b.put(&3).await.unwrap();
+    assert_eq!(
+        mock.last::<QueuePutRequest>()
+            .unwrap()
+            .partition_ttl_seconds,
+        86400
+    );
+    root.put(&4).await.unwrap();
+    assert_eq!(a.len().await.unwrap(), 2);
+    assert_eq!(b.len().await.unwrap(), 1);
+    assert_eq!(root.len().await.unwrap(), 1);
+    assert_eq!(root.total_len().await.unwrap(), 4);
+    assert!(mock.last::<QueueLenRequest>().unwrap().total);
+    assert_eq!(
+        a.get_many::<i32>(4, Some(Duration::ZERO)).await.unwrap(),
+        [1, 2]
+    );
+    assert_eq!(
+        mock.last::<QueueGetRequest>().unwrap().partition_key,
+        "α".as_bytes()
+    );
+    assert_eq!(a.get::<i32>(Some(Duration::ZERO)).await.unwrap(), None);
+    a.put(&5).await.unwrap();
+    a.clear().await.unwrap();
+    let req = mock.last::<QueueClearRequest>().unwrap();
+    assert!(!req.all_partitions);
+    assert_eq!(req.partition_key, "α".as_bytes());
+    assert_eq!(root.total_len().await.unwrap(), 2);
+    root.clear_partition().await.unwrap();
+    assert_eq!(root.total_len().await.unwrap(), 1);
+    assert_eq!(b.len().await.unwrap(), 1);
+    root.clear().await.unwrap();
+    assert!(mock.last::<QueueClearRequest>().unwrap().all_partitions);
+    assert_eq!(root.total_len().await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn queue_rejects_bad_partition_keys_and_fractional_expiry() {
+    let mock = MockModal::start().await.unwrap();
+    let q = Queue::from_name_at("jobs", mock.url()).await.unwrap();
+    assert!(q.partition("").is_err());
+    assert!(q.partition(&"é".repeat(32)).is_ok());
+    assert!(q.partition(&"é".repeat(33)).is_err());
+    for ttl in [
+        Duration::ZERO,
+        Duration::from_millis(1500),
+        Duration::from_secs(86401),
+    ] {
+        assert!(q.with_partition_ttl(ttl).is_err());
+    }
+    assert_eq!(mock.took::<QueuePutRequest>(), 0);
+}
+
+#[tokio::test]
+async fn queue_clone_can_put_during_blocking_get() {
+    let mock = MockModal::start().await.unwrap();
+    let consumer = Queue::from_name_at("jobs", mock.url())
+        .await
+        .unwrap()
+        .partition("alpha")
+        .unwrap();
+    let producer = consumer.clone();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let (got, ()) = tokio::join!(consumer.get::<i32>(None), async {
+            while mock.took::<QueueGetRequest>() == 0 {
+                tokio::task::yield_now().await;
+            }
+            producer.put(&42).await.unwrap();
+        });
+        assert_eq!(got.unwrap(), Some(42));
+    })
+    .await
+    .expect("a waiting consumer must not block puts");
 }

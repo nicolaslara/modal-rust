@@ -155,12 +155,25 @@ applies to every named secret on that entrypoint. Keep inline `env` values
 non-sensitive. They appear in source and the manifest. The client creates a
 named secret if missing, so changing a literal may leave an existing value in use.
 
-[Volume mounts](../examples/volumes) take `"/mount/path=volume-name"` entries.
-Use [`Volume::put`](../crates/modal-rust/src/volume.rs) or `volume put` to
-upload files, then read the mounted path in the handler. For smaller shared
-values, see the [Dict](../examples/dict-kv) and [Queue](../examples/queue-pipeline)
-examples. For all three handles, `from_name` creates a missing object.
-Use `lookup` to require an existing object.
+For [Volumes](../examples/volumes), [Dicts](../examples/dict-kv) and
+[Queues](../examples/queue-pipeline), `from_name` creates a missing object.
+Use `lookup` to require an existing one. Host-side access requires the
+`client` feature.
+
+- **Volumes.** Mount a Volume with `"/mount/path=volume-name"` or upload
+  with `Volume::put` or `volume put`. To download a V2 file on the host,
+  `read_file` returns the bytes in memory and `read_file_into` writes to
+  an asynchronous writer a block at a time. Discard partial output on error.
+- **Dicts.** `update` writes a batch of string keys and serializable values
+  in one request. `keys`, `values` and `items` stream just the fields requested.
+  Call `next().await?` until it returns `None`. Order is unspecified.
+- **Queues.** `partition("jobs")` returns a handle for an independent queue
+  of items in first-in, first-out order. A key uses 1 to 64 UTF-8 bytes.
+  Each put sets the expiry for the **whole partition**. The default is
+  24 hours. `with_partition_ttl` accepts whole seconds from 1 to 86,400.
+  `len` and `clear_partition` affect the selected partition. `total_len` counts
+  all partitions. **An unscoped `clear` removes every partition's items.**
+  On a named partition, `clear` only removes items from that partition.
 
 ## Web and state
 

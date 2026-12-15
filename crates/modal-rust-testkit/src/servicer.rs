@@ -477,6 +477,29 @@ impl ModalClient for MockServicer {
         }))
     }
 
+    async fn volume_delete(
+        &self,
+        request: Request<gen::VolumeDeleteRequest>,
+    ) -> Result<Response<()>, Status> {
+        self.log
+            .push(RecordedRequest::VolumeDelete(request.into_inner()));
+        Ok(Response::new(()))
+    }
+
+    async fn volume_get_file2(
+        &self,
+        request: Request<gen::VolumeGetFile2Request>,
+    ) -> Result<Response<gen::VolumeGetFile2Response>, Status> {
+        let req = request.into_inner();
+        self.log.push(RecordedRequest::VolumeGetFile2(req.clone()));
+        let f = self
+            .responses
+            .on_volume_get_file2
+            .as_ref()
+            .ok_or_else(|| Status::not_found("unknown volume file"))?;
+        f(&req).map(Response::new)
+    }
+
     /// Accept a V2 block-based volume upload. The default reports NO missing
     /// blocks (every declared block is treated as already present), so the
     /// client's `volume_put` converges in one round with zero object-storage
@@ -500,7 +523,7 @@ impl ModalClient for MockServicer {
     // ---------- HAND-WRITTEN + STATEFUL: the Dict/Queue v0 RPCs ----------
     //
     // These arms back real state transitions against the shared [`ObjectStore`]
-    // (in-memory BTreeMap per dict / VecDeque per queue), so offline tests do
+    // (in-memory BTreeMap per dict / VecDeque per Queue partition), so offline tests do
     // genuine put→get round-trips through the facade handles. Unknown ids and
     // pure-lookup misses surface as `Status::not_found`, mirroring the server.
 
@@ -530,6 +553,30 @@ impl ModalClient for MockServicer {
                 req.deployment_name
             ))),
         }
+    }
+
+    type DictContentsStream =
+        tokio_stream::Iter<std::vec::IntoIter<Result<gen::DictEntry, Status>>>;
+
+    async fn dict_contents(
+        &self,
+        request: Request<gen::DictContentsRequest>,
+    ) -> Result<Response<Self::DictContentsStream>, Status> {
+        let req = request.into_inner();
+        self.log.push(RecordedRequest::DictContents(req.clone()));
+        let entries = self
+            .store_lock()
+            .dict_contents(&req.dict_id)
+            .map_err(|()| unknown_id("Dict", &req.dict_id))?
+            .iter()
+            .map(|(key, value)| {
+                Ok(gen::DictEntry {
+                    key: if req.keys { key.clone() } else { vec![] },
+                    value: if req.values { value.clone() } else { vec![] },
+                })
+            })
+            .collect::<Vec<_>>();
+        Ok(Response::new(tokio_stream::iter(entries)))
     }
 
     /// `DictGet`: byte-equality lookup → `{found, value}`.
@@ -666,8 +713,7 @@ impl ModalClient for MockServicer {
         }
     }
 
-    /// `QueuePut`: append `values` in order (put / put_many are the same RPC;
-    /// default partition only — v0 always sends an empty `partition_key`).
+    /// Append the batch to the selected partition in order.
     async fn queue_put(
         &self,
         request: Request<gen::QueuePutRequest>,
@@ -675,7 +721,7 @@ impl ModalClient for MockServicer {
         let req = request.into_inner();
         self.log.push(RecordedRequest::QueuePut(req.clone()));
         self.store_lock()
-            .queue_put(&req.queue_id, req.values.clone())
+            .queue_put(&req.queue_id, req.partition_key, req.values)
             .map_err(|()| unknown_id("Queue", &req.queue_id))?;
         Ok(Response::new(()))
     }
@@ -696,7 +742,7 @@ impl ModalClient for MockServicer {
         loop {
             let values = self
                 .store_lock()
-                .queue_pop(&req.queue_id, n)
+                .queue_pop(&req.queue_id, &req.partition_key, n)
                 .map_err(|()| unknown_id("Queue", &req.queue_id))?;
             if !values.is_empty() || Instant::now() >= deadline {
                 return Ok(Response::new(gen::QueueGetResponse { values }));
@@ -705,7 +751,7 @@ impl ModalClient for MockServicer {
         }
     }
 
-    /// `QueueLen`: item count (single default partition, so `total` is moot).
+    /// `QueueLen`: count one partition or all partitions.
     async fn queue_len(
         &self,
         request: Request<gen::QueueLenRequest>,
@@ -714,14 +760,14 @@ impl ModalClient for MockServicer {
         self.log.push(RecordedRequest::QueueLen(req.clone()));
         let len = self
             .store_lock()
-            .queue_len(&req.queue_id)
+            .queue_len(&req.queue_id, &req.partition_key, req.total)
             .map_err(|()| unknown_id("Queue", &req.queue_id))?;
         Ok(Response::new(gen::QueueLenResponse {
             len: i32::try_from(len).unwrap_or(i32::MAX),
         }))
     }
 
-    /// `QueueClear`: drop all items (the object survives).
+    /// `QueueClear`: drop items in the requested partition scope.
     async fn queue_clear(
         &self,
         request: Request<gen::QueueClearRequest>,
@@ -729,7 +775,7 @@ impl ModalClient for MockServicer {
         let req = request.into_inner();
         self.log.push(RecordedRequest::QueueClear(req.clone()));
         self.store_lock()
-            .queue_clear(&req.queue_id)
+            .queue_clear(&req.queue_id, &req.partition_key, req.all_partitions)
             .map_err(|()| unknown_id("Queue", &req.queue_id))?;
         Ok(Response::new(()))
     }
@@ -988,10 +1034,8 @@ impl ModalClient for MockServicer {
     unary volume_commit(gen::VolumeCommitRequest) -> gen::VolumeCommitResponse;
     unary volume_copy_files(gen::VolumeCopyFilesRequest) -> ();
     unary volume_copy_files2(gen::VolumeCopyFiles2Request) -> ();
-    unary volume_delete(gen::VolumeDeleteRequest) -> ();
     unary volume_get_by_id(gen::VolumeGetByIdRequest) -> gen::VolumeGetByIdResponse;
     unary volume_get_file(gen::VolumeGetFileRequest) -> gen::VolumeGetFileResponse;
-    unary volume_get_file2(gen::VolumeGetFile2Request) -> gen::VolumeGetFile2Response;
     unary volume_heartbeat(gen::VolumeHeartbeatRequest) -> ();
     unary volume_list(gen::VolumeListRequest) -> gen::VolumeListResponse;
     unary volume_put_files(gen::VolumePutFilesRequest) -> ();
@@ -1019,7 +1063,6 @@ impl ModalClient for MockServicer {
     // ---- server-streaming RPCs ----
     stream app_get_logs[AppGetLogsStream](gen::AppGetLogsRequest) -> gen::TaskLogsBatch;
     stream container_exec_get_output[ContainerExecGetOutputStream](gen::ContainerExecGetOutputRequest) -> gen::RuntimeOutputBatch;
-    stream dict_contents[DictContentsStream](gen::DictContentsRequest) -> gen::DictEntry;
     stream function_call_get_data_in[FunctionCallGetDataInStream](gen::FunctionCallGetDataRequest) -> gen::DataChunk;
     stream function_call_get_data_out[FunctionCallGetDataOutStream](gen::FunctionCallGetDataRequest) -> gen::DataChunk;
     stream sandbox_get_logs[SandboxGetLogsStream](gen::SandboxGetLogsRequest) -> gen::TaskLogsBatch;

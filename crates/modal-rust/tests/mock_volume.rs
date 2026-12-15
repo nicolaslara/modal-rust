@@ -1,15 +1,7 @@
-//! OFFLINE Volume upload round-trip: the FACADE handle (`modal_rust::Volume`)
-//! against the in-process mock backend (`modal-rust-testkit`), end-to-end
-//! through the real gRPC transport on loopback — no Modal credentials, no
-//! network, no object-storage PUT.
-//!
-//! What this proves: the typed facade resolves a V2 volume
-//! (`VolumeGetOrCreate`), plans a local file/dir into the V2 block-based
-//! `VolumePutFiles2` request, and converges when the mock reports no missing
-//! blocks. The mock's `volume_put_files2` returns an EMPTY `missing_blocks`
-//! list, so the upload completes in round 1 with zero HTTP PUTs — exercising the
-//! whole request-building + commit path offline. The actual block PUT to object
-//! storage is LIVE-only (it needs a presigned URL from a real server).
+//! Exercise the Volume facade against the in-process mock. The upload
+//! backend reports no missing blocks, so uploads never contact object
+//! storage. Downloads use a loopback HTTP server to verify byte order,
+//! zero padding, plan validation and failures without credentials.
 
 use std::io::Write;
 
@@ -83,4 +75,99 @@ async fn volume_put_directory_round_trip() {
     assert_eq!(stats.blocks_uploaded, 0);
 
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Serve a fixed response on loopback. Closing each connection also tests
+/// block ordering across independent object storage requests.
+async fn block_url(status: u16, bytes: &'static [u8]) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://{}/block?signature=test-only",
+        listener.local_addr().unwrap()
+    );
+    tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 1024];
+        let n = socket.read(&mut buf).await.unwrap();
+        assert!(buf[..n].starts_with(b"GET "));
+        let headers = format!(
+            "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            bytes.len()
+        );
+        socket.write_all(headers.as_bytes()).await.unwrap();
+        socket.write_all(bytes).await.unwrap();
+    });
+    url
+}
+
+#[tokio::test]
+async fn volume_download_restores_each_block_in_order() {
+    let first = block_url(200, b"head").await;
+    let last = block_url(200, b"tail").await;
+    let size = modal_rust::sdk::ops::volume::VOLUME_BLOCK_SIZE + 5;
+    let mock = MockModal::builder()
+        .on_volume_get_file2(move |_| {
+            Ok(VolumeGetFile2Response {
+                get_urls: vec![first.clone(), last.clone()],
+                size,
+                start: 0,
+                len: size,
+            })
+        })
+        .start()
+        .await
+        .unwrap();
+    let volume = Volume::from_name_at("logs", mock.url()).await.unwrap();
+    let mut bytes = vec![];
+    let count = volume
+        .read_file_into("/data/log", &mut bytes)
+        .await
+        .unwrap();
+    let req = mock.last::<VolumeGetFile2Request>().unwrap();
+    assert_eq!(req.volume_id, volume.volume_id());
+    assert_eq!(req.path, "data/log");
+    assert_eq!((req.start, req.len, req.client_pads_blocks), (0, 0, true));
+    assert_eq!(count, size);
+    assert_eq!(bytes.len(), size as usize);
+    assert_eq!(&bytes[..4], b"head");
+    assert!(bytes[4..bytes.len() - 5].iter().all(|&b| b == 0));
+    assert_eq!(&bytes[bytes.len() - 5..], b"tail\0");
+}
+
+#[tokio::test]
+async fn volume_read_file_handles_empty_data_and_transfer_failures() {
+    let ok = block_url(200, b"abc").await;
+    let oversized = block_url(200, b"abcd").await;
+    let denied = block_url(403, b"forbidden").await;
+    let mock = MockModal::builder()
+        .on_volume_get_file2(move |req| {
+            let urls = match req.path.as_str() {
+                "empty" => return Ok(VolumeGetFile2Response::default()),
+                "ok" => vec![ok.clone()],
+                "oversized" => vec![oversized.clone()],
+                "denied" => vec![denied.clone()],
+                "incomplete" => vec![],
+                _ => unreachable!(),
+            };
+            Ok(VolumeGetFile2Response {
+                get_urls: urls,
+                size: 3,
+                start: 0,
+                len: 3,
+            })
+        })
+        .start()
+        .await
+        .unwrap();
+    let volume = Volume::from_name_at("logs", mock.url()).await.unwrap();
+    assert!(volume.read_file("../invalid").await.is_err());
+    assert_eq!(mock.took::<VolumeGetFile2Request>(), 0);
+    assert_eq!(volume.read_file("ok").await.unwrap(), b"abc");
+    assert!(volume.read_file("empty").await.unwrap().is_empty());
+    assert!(volume.read_file("oversized").await.is_err());
+    assert!(volume.read_file("incomplete").await.is_err());
+    let msg = volume.read_file("denied").await.unwrap_err().to_string();
+    assert!(msg.contains("403"));
+    assert!(!msg.contains("signature"));
 }

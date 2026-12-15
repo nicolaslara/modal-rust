@@ -8,7 +8,7 @@
 
 use std::time::Duration;
 
-use example_queue_pipeline::{collatz::collatz_steps, drain, produce, JOBS_QUEUE};
+use example_queue_pipeline::{collatz::collatz_steps, drain, produce, JOBS_PARTITION, JOBS_QUEUE};
 use modal_rust::Queue;
 use modal_rust_testkit::prelude::*;
 
@@ -25,7 +25,11 @@ async fn produce_then_drain_consumes_the_whole_batch() {
         .await
         .expect("resolve producer");
     produce(&producer, &jobs).await.expect("produce");
-    assert_eq!(producer.len().await.expect("len"), 4);
+    assert_eq!(producer.len().await.unwrap(), 0);
+    assert_eq!(producer.total_len().await.unwrap(), 4);
+    let req = mock.last::<QueuePutRequest>().unwrap();
+    assert_eq!(req.partition_key, JOBS_PARTITION.as_bytes());
+    assert_eq!(req.partition_ttl_seconds, 3600);
 
     // CONSUMER side — what the #[function] body does (minus credentials): an
     // INDEPENDENT handle on the same name, drained with blocking get(idle).
@@ -42,7 +46,7 @@ async fn produce_then_drain_consumes_the_whole_batch() {
     );
     assert_eq!(summary.max_steps, 118, "97 has the longest stopping time");
     assert_eq!(
-        producer.len().await.expect("len after"),
+        producer.total_len().await.expect("len after"),
         0,
         "queue is drained"
     );
@@ -57,8 +61,9 @@ async fn queue_is_fifo_and_drain_of_empty_is_zero() {
 
     // FIFO: items come back in put order (get(Some(ZERO)) = non-blocking poll).
     produce(&q, &[1, 2, 3]).await.expect("produce");
+    let part = q.partition(JOBS_PARTITION).unwrap();
     for expect in 1..=3u64 {
-        let got: Option<u64> = q.get(Some(Duration::ZERO)).await.expect("get");
+        let got: Option<u64> = part.get(Some(Duration::ZERO)).await.expect("get");
         assert_eq!(got, Some(expect), "queue must be FIFO");
     }
 

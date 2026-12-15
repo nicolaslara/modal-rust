@@ -223,6 +223,18 @@ impl MockModalBuilder {
         self
     }
 
+    /// Provide a V2 download plan pointing to a test HTTP server.
+    pub fn on_volume_get_file2<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&gen::VolumeGetFile2Request) -> Result<gen::VolumeGetFile2Response, Status>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.responses.on_volume_get_file2 = Some(boxed(f));
+        self
+    }
+
     /// ESCAPE HATCH: steer `volume_put_files2` (e.g. force a `missing_blocks`
     /// list to exercise the upload loop, or an overwrite error). The default
     /// returns an EMPTY `missing_blocks` (the upload converges in one round).

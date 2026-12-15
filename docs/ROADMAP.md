@@ -70,9 +70,9 @@ See the [Python comparison](PARITY.md) for what works today.
   and snapshots for ordinary functions.
 - **Web.** Add a temporary development URL, custom domains and endpoint
   labels. Consider supporting `#[endpoint]` on a class method.
-- **Storage.** Add Dict iteration and batch updates. Support Queue partitions,
-  expiry and retry on full queues. Add ephemeral lifetimes for both and
-  host-side downloads for Volumes.
+- **Storage.** Add ephemeral Dict and Queue lifetimes, non-destructive
+  Queue iteration and configurable waits for full queues. Support Volume
+  directory listing, file copy and rename. See [current storage operations](reference.md#storage-and-credentials).
 - **Sandboxes.** Consider a typed client for isolated command execution.
 
 ### Build path and architecture
