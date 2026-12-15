@@ -42,6 +42,7 @@ def check(mode):
     def invoke(source):
         payload = json.dumps({"lines": ["INFO source=" + source]})
         reply = json.loads(handler("extract_metrics", payload))
+        assert reply["ok"], (mode, reply["error"])
         return reply["value"]["busiest_source"]
 
     def fallback(name, payload, *env):
@@ -84,6 +85,20 @@ def check(mode):
             child.stdin.close()
             child.wait(5)
 
+
+# Cargo places every binary of the same name at one path during a workspace
+# test. Check ownership before deciding which adapter failed.
+metadata = json.loads(subprocess.check_output(
+    [os.environ.get("CARGO", "cargo"), "metadata", "--no-deps", "--format-version", "1"],
+    cwd=ROOT,
+))
+owners = [
+    package["name"]
+    for package in metadata["packages"]
+    for target in package["targets"]
+    if target["name"] == "modal_runner" and "bin" in target["kind"]
+]
+assert owners == ["own-runner-bin"], owners
 
 for mode in ("remote", "deploy"):
     check(mode)
