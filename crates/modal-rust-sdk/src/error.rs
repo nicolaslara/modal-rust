@@ -7,7 +7,7 @@
 //!
 //! # Error taxonomy
 //!
-//! The three application-level variants encode distinct user actions:
+//! The application-level variants encode distinct user actions:
 //!
 //! - [`Error::Invalid`] — **fix your code / decorator**. A value the *caller*
 //!   supplied was rejected before anything was sent to Modal: a malformed
@@ -20,6 +20,9 @@
 //!   non-zero, a function call whose container raised an unhandled exception, a
 //!   protocol shape violation (missing fields in a server response). The failure
 //!   happened on Modal's side; reading the build/run logs is the next step.
+//!
+//! - [`Error::Handler`] carries a Rust handler's error envelope after any
+//!   configured retries. The facade validates it and restores the typed error.
 //!
 //! - [`Error::Deadline`] — **raise the timeout (or the function is hung)**.
 //!   The client-side poll deadline expired before the function produced output.
@@ -53,6 +56,9 @@ pub enum Error {
     /// (surfaces `GenericResult.exception` for image/function builds).
     /// **Look at Modal logs.**
     Build(String),
+    /// The adapter raised a tagged Rust handler error after the last attempt.
+    /// Contains the original runner envelope for the Rust facade.
+    Handler(String),
     /// The client-side poll deadline expired before the function produced
     /// output. The function may still be running on Modal.
     /// **Raise the timeout or investigate a hung function.**
@@ -142,6 +148,7 @@ impl fmt::Display for Error {
             Error::Status(s) => write!(f, "gRPC error: {s}"),
             Error::Invalid(msg) => write!(f, "invalid input: {msg}"),
             Error::Codec(msg) => write!(f, "codec error: {msg}"),
+            Error::Handler(_) => write!(f, "Rust handler returned an error"),
             Error::Build(msg) => write!(f, "build error: {msg}"),
             Error::Deadline(msg) => write!(f, "deadline exceeded: {msg}"),
         }
@@ -156,6 +163,7 @@ impl std::error::Error for Error {
             Error::Config(_)
             | Error::Invalid(_)
             | Error::Codec(_)
+            | Error::Handler(_)
             | Error::Build(_)
             | Error::Deadline(_) => None,
         }

@@ -135,8 +135,8 @@ impl<'a> Function<'a> {
     /// in parallel. Each output decodes with the SAME semantics as
     /// [`Function::local`]/[`Function::remote`].
     ///
-    /// Rust handler errors are decoded in input order after collecting the
-    /// envelopes. A transport failure can stop collection earlier.
+    /// A handler failure after retries or a transport error stops collection.
+    /// Other runner errors are decoded in input order after collection.
     ///
     /// # Errors
     /// - [`Error::NotConnected`] if the App was not connected.

@@ -134,8 +134,8 @@ pub(crate) const WRAPPER_CONFIG_ENV: &str = crate::env::RUN_CONFIG_JSON_B64;
 /// `getattr(mod, "handler")`, then calls `handler(*args, **kwargs)`. The facade
 /// invokes with `args = (entrypoint, input_json)`, `kwargs = {}`, so `handler`
 /// receives TWO positional args. It builds the mounted crate in the function body,
-/// execs `modal_runner`, and RETURNS the one-line JSON envelope string verbatim;
-/// the facade parses it ([`parse_envelope`]). Runtime parameters are supplied as
+/// execs `modal_runner` and raises a tagged exception for handler errors.
+/// The facade restores the envelope before [`parse_envelope`]. Parameters are supplied as
 /// base64-encoded JSON in [`WRAPPER_CONFIG_ENV`], not by templating this source.
 pub(crate) const WRAPPER_SRC: &str = include_str!("remote/wrapper.py");
 
@@ -654,6 +654,25 @@ pub(crate) async fn ensure_function(
         })
 }
 
+/// Validate the entire exception payload. A truncated exception or a forged
+/// success marker must never turn a failed call into a successful result.
+pub(crate) fn handler_error(raw: &str) -> Option<RunnerError> {
+    let v: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if v["ok"] != false || v["error"]["kind"] != "function_error" {
+        return None;
+    }
+    v["error"]["message"].as_str()?;
+    Some(reconstruct_runner_error(&v["error"]))
+}
+
+/// The CLI prints the original envelope, including structured user details.
+pub(crate) fn recover_envelope(err: modal_rust_sdk::Error) -> Result<String> {
+    match err {
+        modal_rust_sdk::Error::Handler(raw) if handler_error(&raw).is_some() => Ok(raw),
+        other => Err(Error::Sdk(other)),
+    }
+}
+
 /// Parse the runner's one-line JSON envelope into `Result<Out, Error>`, mirroring
 /// `.local()` (`Function::local`) EXACTLY: `ok:true` → decode `value` into `Out`;
 /// otherwise reconstruct the frozen [`RunnerError`] and wrap as [`Error::Runner`].
@@ -1007,6 +1026,28 @@ mod tests {
             "MODAL_RUST_PACKAGE still overrides auto-detect"
         );
         std::env::remove_var("MODAL_RUST_PACKAGE");
+    }
+
+    #[test]
+    fn handler_failure_preserves_the_original_cli_envelope() {
+        let raw = r#"{"ok":false,"error":{"kind":"function_error","message":"boom","details":{"code":7},"backtrace":""}}"#;
+        assert_eq!(
+            recover_envelope(modal_rust_sdk::Error::Handler(raw.into())).unwrap(),
+            raw
+        );
+    }
+
+    #[test]
+    fn malformed_or_truncated_exceptions_stay_failures() {
+        for raw in [
+            r#"{"ok":true,"value":"function_error"}"#,
+            r#"{"ok":false,"error":{"kind":"function_error","message":"truncated"#,
+            r#"{"ok":false,"error":{"kind":"decode_error","message":"other"}}"#,
+        ] {
+            let err = || modal_rust_sdk::Error::Handler(raw.into());
+            assert!(matches!(recover_envelope(err()), Err(Error::Sdk(_))));
+            assert!(matches!(Error::from(err()), Error::Sdk(_)));
+        }
     }
 
     #[test]

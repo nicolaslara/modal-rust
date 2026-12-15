@@ -65,8 +65,8 @@ pub(crate) const DEPLOY_CALL_DEADLINE: Duration = Duration::from_secs(600);
 /// Modal FILE-mode resolves `import_module("modal_rust_deploy_wrapper")` +
 /// `getattr(mod, "handler")`, then calls `handler(*args, **kwargs)`. The facade
 /// invokes with `args = (entrypoint, input_json)`, `kwargs = {}`, so `handler`
-/// receives TWO positional args and RETURNS the one-line JSON envelope string
-/// verbatim — so [`crate::remote::parse_envelope`] is REUSED unchanged.
+/// receives two positional arguments. Handler failures reach Modal as tagged
+/// exceptions. The facade restores the envelope for [`crate::remote::parse_envelope`].
 pub(crate) const DEPLOY_WRAPPER_SRC: &str = include_str!("deploy/wrapper.py");
 
 /// Web endpoints §4: the GENERATED per-endpoint adapter suffix appended to
@@ -503,15 +503,15 @@ pub(crate) async fn call_function(
         .function_from_name(app_name, &object_tag, None)
         .await?;
     let empty_kwargs: HashMap<String, ()> = HashMap::new();
-    let envelope: String = client
+    client
         .invoke_cbor_with_deadline(
             &function_id,
             &(entrypoint, input_json),
             &empty_kwargs,
             DEPLOY_CALL_DEADLINE,
         )
-        .await?;
-    Ok(envelope)
+        .await
+        .or_else(crate::remote::recover_envelope)
 }
 
 impl DeployedApp {
@@ -635,11 +635,10 @@ mod tests {
             src.contains(r#"(await request.body()).decode() or "{}""#),
             "the adapter must read the raw body, defaulting empty to {{}}"
         );
-        // ...frames through the EXISTING handler() ⇒ the SAME serve child (so `#[cls]`
-        // load-once + the memory-snapshot prime compose with endpoints for free)...
+        // HTTP endpoints share the serve child and map failures to HTTP responses.
         assert!(
-            src.contains("handler(entrypoint, body)"),
-            "the adapter must frame through the existing handler()"
+            src.contains("_dispatch(entrypoint, body)"),
+            "the adapter must use the shared runner directly"
         );
         // ...returns the decoded envelope value on ok, else a JSON error Response:
         // decode_error -> 422, anything else -> 500.

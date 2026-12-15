@@ -385,18 +385,18 @@ impl App {
         let (function_id, deadline) = self.resolve_function(handle, entrypoint).await?;
 
         // Invoke: two positional args (entrypoint, input_json), no kwargs. R=String
-        // (the wrapper returns the runner stdout envelope verbatim).
+        // (handler failures carry the envelope in a tagged exception).
         let empty_kwargs: std::collections::HashMap<String, ()> = std::collections::HashMap::new();
         let mut client = handle.client.clone();
-        let envelope: String = client
+        client
             .invoke_cbor_with_deadline(
                 &function_id,
                 &(entrypoint, input_json),
                 &empty_kwargs,
                 deadline,
             )
-            .await?;
-        Ok(envelope)
+            .await
+            .or_else(crate::remote::recover_envelope)
     }
 
     /// Shared RUN-path head reused by `.remote()`/`.spawn()`/`.map()`: resolve (and

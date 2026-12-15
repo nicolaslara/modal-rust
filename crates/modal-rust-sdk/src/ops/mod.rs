@@ -30,6 +30,7 @@ pub mod image;
 mod input_retry;
 pub mod invoke;
 pub mod local_dir;
+mod map_retry;
 pub mod mount;
 pub mod planning;
 pub mod queue;

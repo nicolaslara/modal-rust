@@ -46,7 +46,7 @@ for limitations on concurrent inputs, retries and schedules.
 | [volumes](#volumes) | `volumes = [..]` persistent storage | `modal-rust run` |
 | [timeout-and-cache](#timeout-and-cache) | `timeout` / `cache` knobs | `modal-rust run` |
 | [cpu-memory](#cpu-memory) | `cpu` / `memory` knobs | `modal-rust run` |
-| [retries](#retries) | Retry metadata | `cargo test` |
+| [retries](#retries) | Handler recovery and exhaustion | `cargo test` |
 | [autoscaling](#autoscaling) | `min`/`max`/`buffer`/`scaledown` | `modal-rust run` |
 | [scheduled-job](#scheduled-job) | Cron metadata | `cargo test` |
 | [stateful-class](#stateful-class) | `#[cls]` load-once-serve-many | `modal-rust run` |
@@ -276,12 +276,11 @@ Caveat: set `memory` high enough for any **in-body `cargo` build** on the run pa
 
 ### retries
 
-[Inspect a retry policy](retries). The caller sets `attempt`.
-The adapter returns Rust handler errors as data, so `retries = 5` alone
-cannot recover a handler failure.
+[Recover from handler errors](retries) using the same input on every attempt.
+The offline tests exercise single and mapped calls with up to two retries.
 
 ```bash
-cargo test -p example-retries --test manifest
+cargo test -p example-retries
 ```
 
 ### autoscaling

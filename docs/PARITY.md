@@ -2,7 +2,7 @@
 
 Use `modal-rust` for typed Rust functions, ordered fan-out, deployed calls,
 stateful handlers and web serving. Keep Python orchestration where you need
-scheduled execution, automatic retries of user errors, large function payloads,
+scheduled execution, large function payloads,
 streaming map results, remote cancellation or Sandboxes.
 
 **Scope, 2026-12-14.** This compares the user-facing library and CLI in
@@ -22,7 +22,7 @@ lists implemented operations. A generated protocol method alone does not count.
 | `f.remote(a, b)` | `app.f(a, b).remote().await?` | Builds from local source in an ephemeral Function on a cache miss. Requires `client`. |
 | `Function.from_name(...).remote(...)` | `App::call` or `modal-rust call` | Looks up a deployed Rust entrypoint. The adapter expects an entrypoint name and JSON input. Arbitrary Python functions have a different calling convention. |
 | `f.spawn(...)`, `call.get()` | `.spawn().await?`, `.get(None).await?` | Rust waits up to the configured default plus a buffer. No public remote cancellation. The high-level handle cannot be reconstructed from a call ID. |
-| `f.map(...)` | `.map(inputs).await?` | Rust buffers all inputs, submits one batch and collects an ordered vector. No completion-order iterator or `return_exceptions` option. Handler error envelopes are checked after collection. |
+| `f.map(...)` | `.map(inputs).await?` | Rust buffers all inputs, submits one batch and collects an ordered vector. No completion-order iterator or `return_exceptions` option. A handler error after retries stops collection. |
 | `f.starmap(...)` | `.starmap(inputs)` | Rust delegates to `map`. Each item must already be a complete input, such as `add::Input { a, b }`. There is no positional tuple expansion. |
 | `f.for_each(...)` | `.for_each(inputs).await?` | Rust collects and checks the results before discarding them. |
 | `f.spawn_map(...)` | `.spawn_map(inputs).await?` | [Python returns `None`](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/parallel_map.py#L1201-L1207). Rust returns a handle after submission. Its `get` polls index zero. The low-level `ModalClient::get_by_call_raw` accepts a call ID and index. |
@@ -59,12 +59,18 @@ remain serialized. This does not change how a container handles inputs.
 
 ### Retries and side effects
 
-Python [retries failed calls](https://modal.com/docs/guide/retries).
-Rust sends a retry policy and implements [server-delegated retries](../crates/modal-rust-sdk/src/ops/input_retry.rs)
-for synchronous inputs. A Rust handler returning `Err` produces an
-`{"ok":false,...}` envelope. The adapter returns that string normally, so
-Modal sees a successful return. Rust raises the error only after receiving it.
-The [retry example](../examples/retries) checks policy configuration.
+Like [Python](https://modal.com/docs/guide/retries), Rust supports a retry
+count or backoff policy. The run and deploy adapters raise an exception
+when a handler returns `Err`. Modal can then retry the **same input**. If the
+policy is exhausted, Rust recovers the final `RunnerError::Function`,
+including [serializable details](reference.md#execution-model).
+Redeploy existing functions to pick up the adapter change.
+
+The client retries [single inputs](../crates/modal-rust-sdk/src/ops/input_retry.rs)
+and [mapped inputs](../crates/modal-rust-sdk/src/ops/map_retry.rs) only when
+Modal delegates synchronous retries. Each mapped input has its own budget.
+The [offline example](../examples/retries) checks recovery and exhaustion.
+Local calls run once. Web endpoints keep their HTTP error responses.
 
 Make side effects safe to repeat. A lost enqueue response can cause a
 [transport retry](../crates/modal-rust-sdk/src/ops/transport.rs).
@@ -109,7 +115,7 @@ The tables distinguish configuration from execution.
 | `image` | Registry base, Rust toolchain, apt, pip and shell steps. Run can vary images per function. Deploy uses the first declared image in the plan for all entries. |
 | `secrets`, `env` | Named secrets with one shared `required_keys` list. Inline string pairs create a named secret if missing. No dotenv or host environment import helper. |
 | `volumes` | Named mounts only. No bucket mounts or per-mount read-only options. |
-| `retries` | Count or backoff policy. [Handler errors return as data](#retries-and-side-effects). |
+| `retries` | Count or backoff policy. [Retries apply to handler errors](#retries-and-side-effects). |
 | `schedule` | [Configuration only](#scheduled-functions). |
 
 | Python names absent on Rust `#[function]` | Scope |
@@ -145,7 +151,7 @@ Arbitrary pickled Python objects are outside that contract.
 ## Priorities
 
 1. Reject unsupported scheduled dispatch before deployment.
-2. Propagate handler failures, deduplicate retries, and support cancellation and large payloads.
+2. Deduplicate retries, and support cancellation and large payloads.
 3. Add streaming maps and broader object support.
 
 The [roadmap](ROADMAP.md) tracks acceptance criteria. The

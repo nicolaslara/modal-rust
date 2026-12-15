@@ -1,28 +1,41 @@
-# Configure retries
+# Retry a failed fetch
 
-`#[function(retries = 5)]` attaches a retry policy to `fetch`. Run the
-[manifest test](tests/manifest.rs) from the repository root to inspect the
-planned count without contacting Modal.
+[`fetch`](src/lib.rs) uses `#[function(retries = 2, max_containers = 1)]`.
+The same input can run up to three times under this policy. The
+[simulated service](src/downstream.rs) counts requests by resource. Set
+`failures` to the number of times it should fail before returning data.
+
+Run the example tests offline from the repository root.
 
 ```bash
-cargo test -p example-retries --test manifest
+cargo test -p example-retries
 ```
 
-The caller supplies `attempt`. Values 1 and 2 produce an error. Values from
-3 onward succeed. Repeating the same input produces the same result.
+The [manifest test](tests/manifest.rs) checks the policy. The
+[invocation tests](tests/invocation.rs) run the registered handler through
+a mock control plane. They compare the input bytes on every retry, check
+the attempt counts and inspect the final structured error.
 
-**A Rust `Err` alone does not trigger a Modal retry.** The adapter returns
-the error envelope as a successful response. The client can retry certain
-failures reported by Modal, but it never increments `attempt` for you.
-See [how retries work](../../docs/PARITY.md#retries-and-side-effects).
+| Call | `failures` | Expected outcome |
+| --- | --- | --- |
+| `.remote()` | 1 | Success on attempt 2 |
+| `.map()` | 2 | Success on attempt 3. The other input runs once. |
+| Either | 3 | `RunnerError::Function` with the resource and attempt 3 in `details` |
 
 With [credentials and the CLI](../../docs/getting-started.md#run-on-modal),
-try a single successful input on Modal.
+try a transient failure on Modal.
 
 ```bash
-modal-rust run fetch --project examples/retries --input '{"resource":"db","attempt":3}'
+modal-rust run fetch --project examples/retries --input '{"resource":"db","failures":1}'
 ```
 
+When both attempts reach the same persistent runner, expect this result.
+
 ```json
-{"ok":true,"value":{"resource":"db","attempt":3}}
+{"ok":true,"value":{"resource":"db","attempt":2}}
 ```
+
+The simulator stores counters in one process and clears them after a success.
+Use distinct resource names for independent calls. One-shot runners and
+replacement workers start with fresh counters. In production, keep durable
+state outside the worker and make [side effects safe to repeat](../../docs/PARITY.md#retries-and-side-effects).

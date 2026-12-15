@@ -2,7 +2,7 @@
 name = "example-retries"
 version = "0.0.0"
 edition = "2021"
-description = "Configure a retry policy and test deterministic handler failures with explicit inputs."
+description = "Recover from a transient handler failure without changing the input."
 publish = false
 
 [lib]
@@ -10,19 +10,12 @@ name = "example_retries"
 path = "src/lib.rs"
 
 [dependencies]
-# SINGLE modal dependency — exactly what a fresh external user writes. The
-# `#[modal_rust::function]` macro routes its generated code through this facade, so
-# there is no `modal-rust-runtime` / `inventory` to add and no rename.
 modal-rust = { path = "../../crates/modal-rust" }
 serde = { version = "1", features = ["derive"] }
-anyhow = "1"
 
 [dev-dependencies]
-# The example LIB is a pure `#[modal_rust::function]` library and stays LIGHT (no gRPC
-# client) so the in-container `--bin modal_runner` build is tonic-free. Only the
-# OFFLINE manifest test (`tests/manifest.rs`) needs the dump (`dry_run` +
-# RemoteConfig/PlannedRequest), which lives behind the facade `client` feature — so we
-# enable it on a SECOND, dev-only dependency edge. Cargo unifies a crate's own deps +
-# dev-deps only when BUILDING TESTS, so the standalone lib build (and the remote runner
-# build) stays light while the test target gets `client`.
-modal-rust = { path = "../../crates/modal-rust", features = ["client"] }
+# Only the tests send requests to the in-process mock.
+modal-rust = { path = "../../crates/modal-rust", features = ["client", "testkit"] }
+modal-rust-testkit = { path = "../../crates/modal-rust-testkit" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros"] }

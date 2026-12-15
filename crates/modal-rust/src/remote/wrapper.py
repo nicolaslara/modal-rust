@@ -2,7 +2,7 @@
 
 Baked to /root/modal_rust_run_wrapper.py. Builds the mounted Rust crate in the
 function body (run boundary: cargo at execution time, never at image-build time),
-execs the frozen modal_runner, and returns the one-line JSON envelope verbatim.
+execs the frozen modal_runner, and raises on handler errors so Modal can retry.
 """
 
 import base64
@@ -425,7 +425,37 @@ def _run_describe(env):
     return out
 
 
+class _RustHandlerError(Exception):
+    """Modal copies repr(exc) into GenericResult.exception for CBOR inputs."""
+
+    _tag = "modal-rust:function-error:v1:"
+
+    def __repr__(self):
+        return self._tag + self.args[0]
+
+    def __str__(self):
+        return "Rust handler returned an error"
+
+
 def handler(entrypoint, input_json):
+    out = _dispatch(entrypoint, input_json)
+    # Avoid parsing large successful values on the normal path.
+    if '"function_error"' in out:
+        envelope = json.loads(out)
+        if envelope.get("ok") is False and envelope["error"]["kind"] == "function_error":
+            # Modal truncates exceptions at 2 MiB. Keep a parseable error
+            # and signal the omission even for a very large user message.
+            if len(out.encode("utf-8")) + len(_RustHandlerError._tag) >= 2 * 1024 * 1024:
+                error = envelope["error"]
+                error["message"] = error["message"][:1024] + " [error exceeded 2 MiB, details omitted]"
+                error["details"] = None
+                error["backtrace"] = ""
+                out = json.dumps(envelope)
+            raise _RustHandlerError(out)
+    return out
+
+
+def _dispatch(entrypoint, input_json):
     # Replies carry no request ID. The same caller must own startup, the
     # entire pipe exchange and any fallback using the shared input file.
     with _REQUEST_LOCK:

@@ -87,8 +87,8 @@ can submit work while another call waits for a result. The published
 - **Use separate containers for parallel execution.** Each adapter handles
   [one runner request at a time](docs/PARITY.md#concurrent-inputs).
   Redeploy existing apps to pick up the fix for crossed replies.
-- **Plan for repeat execution.** A lost reply can cause a replay. A handler's
-  `Err` travels as response data, so `retries` alone cannot recover it.
+- **Make writes safe to repeat.** [Retries](examples/retries) can run the
+  same input again after a handler returns `Err`. A lost reply can also cause a replay.
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
 - **Check the limitations** on [payloads and cancellation](crates/modal-rust-sdk/README.md#known-invocation-limits).

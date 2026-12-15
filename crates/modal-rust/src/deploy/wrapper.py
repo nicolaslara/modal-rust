@@ -2,8 +2,7 @@
 
 Baked to /root/modal_rust_deploy_wrapper.py. Deployed-runtime invariant: this body
 NEVER builds and NEVER mounts source. It execs ONLY the prebuilt /app/modal_runner
-baked at IMAGE-BUILD time, and RETURNS the one-line JSON envelope verbatim (the
-facade parses it).
+baked at IMAGE-BUILD time and raises on handler errors so Modal can retry.
 """
 import json, os, subprocess, sys
 import threading
@@ -58,7 +57,37 @@ def _run_one_shot(entrypoint, input_json):
     return out
 
 
+class _RustHandlerError(Exception):
+    """Modal copies repr(exc) into GenericResult.exception for CBOR inputs."""
+
+    _tag = "modal-rust:function-error:v1:"
+
+    def __repr__(self):
+        return self._tag + self.args[0]
+
+    def __str__(self):
+        return "Rust handler returned an error"
+
+
 def handler(entrypoint, input_json):
+    out = _dispatch(entrypoint, input_json)
+    # Avoid parsing large successful values on the normal path.
+    if '"function_error"' in out:
+        envelope = json.loads(out)
+        if envelope.get("ok") is False and envelope["error"]["kind"] == "function_error":
+            # Modal truncates exceptions at 2 MiB. Keep a parseable error
+            # and signal the omission even for a very large user message.
+            if len(out.encode("utf-8")) + len(_RustHandlerError._tag) >= 2 * 1024 * 1024:
+                error = envelope["error"]
+                error["message"] = error["message"][:1024] + " [error exceeded 2 MiB, details omitted]"
+                error["details"] = None
+                error["backtrace"] = ""
+                out = json.dumps(envelope)
+            raise _RustHandlerError(out)
+    return out
+
+
+def _dispatch(entrypoint, input_json):
     # Replies carry no request ID. The same caller must own startup, the
     # entire pipe exchange and any fallback using the shared input file.
     with _REQUEST_LOCK:
@@ -98,10 +127,10 @@ def _make_web_handler(entrypoint):
 
     async def _web(request: Request):
         # The raw request body IS the entrypoint's input JSON (same shape as
-        # --input). Frame it through the SAME handler() -> the SAME serve child,
+        # --input). Use the same serve child while retaining HTTP error mapping,
         # so `#[cls]` load-once + the memory-snapshot prime compose for free.
         body = (await request.body()).decode() or "{}"
-        env = json.loads(handler(entrypoint, body))
+        env = json.loads(_dispatch(entrypoint, body))
         if env.get("ok"):
             # FastAPI JSON-encodes the decoded envelope value as the response body.
             return env.get("value")
