@@ -25,16 +25,31 @@ use example_background_jobs::{Job, JobResult};
 use modal_rust::App;
 
 /// The job to fire off — a longer unit of work, sized by `rounds`.
-fn job() -> Job {
+fn job(large: bool) -> Job {
     Job {
-        label: "nightly-report".to_string(),
+        label: if large {
+            "x".repeat(3 * 1024 * 1024)
+        } else {
+            "nightly-report".to_string()
+        },
         rounds: 250_000,
+    }
+}
+
+fn print_result(source: &str, result: &JobResult) {
+    if result.label.len() > 64 {
+        println!("{source} job returned {} label bytes", result.label.len());
+    } else {
+        println!(
+            "{source} job '{}' done -> {} rounds, digest {}",
+            result.label, result.rounds, result.digest
+        );
     }
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let job = job();
+    let job = job(std::env::args().skip(1).any(|arg| arg == "--large"));
 
     // ----- OFFLINE: run the job in-process — the result you would later .get() --------
     //
@@ -44,11 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // computed with zero Modal, zero network, nothing to install.
     let app = App::local();
     let result: JobResult = app.function("run_job").local(job.clone())?;
-    println!(
-        "local: job '{}' done -> {} rounds, digest {}",
-        result.label, result.rounds, result.digest
-    );
-    assert_eq!(result.label, "nightly-report");
+    print_result("local:", &result);
+    assert!(result.label == job.label, "label changed");
     assert_eq!(result.rounds, 250_000);
 
     // ----- LIVE: .spawn() the job, then .get(timeout) the handle (credential-gated) ---
@@ -86,12 +98,9 @@ async fn run_live_spawn(job: Job, expected: &JobResult) -> Result<(), Box<dyn st
     // `timeout` (covering the cold in-body `cargo build` the spawned input pays on first
     // run). The result decodes to your own `JobResult` struct.
     let result: JobResult = handle.get(Some(Duration::from_secs(900))).await?;
-    println!(
-        "get:   job '{}' done -> {} rounds, digest {}",
-        result.label, result.rounds, result.digest
-    );
-    assert_eq!(
-        &result, expected,
+    print_result("get:  ", &result);
+    assert!(
+        &result == expected,
         "the spawned job's result must match the offline run"
     );
 

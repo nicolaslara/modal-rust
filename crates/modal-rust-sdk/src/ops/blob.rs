@@ -1,25 +1,16 @@
-//! Blob upload for large mount files: `BlobCreate` → HTTP `PUT`.
-//!
-//! Mount files at or above [`LARGE_FILE_BLOB_THRESHOLD`] (4 MiB) are not sent
-//! inline in a `MountPutFile`; instead the client asks the control plane for a
-//! presigned upload URL (`BlobCreate`), `PUT`s the bytes to object storage over
-//! plain HTTPS (reqwest, rustls), then references the returned `blob_id` from the
-//! `MountPutFile.data_blob_id` oneof. This mirrors Modal's
-//! `_utils/blob_utils.py` and the modal-rs `blob_transfer.rs` precedent.
-//!
-//! Single-part only: multipart (`> ~1 GiB`) is rejected. The run path's source
-//! files are tiny, so the blob branch is rarely hit, but it is correct for the
-//! occasional large vendored asset.
+//! Single-part blob transfer for mount files and function payloads.
+//! Signed URLs go directly to object storage without Modal credentials.
 
 use std::time::Instant;
 
 use base64::Engine;
+use md5::Md5;
 use sha2::{Digest, Sha256};
 
 use crate::client::ModalClient;
 use crate::error::{Error, Result};
-use crate::proto::api::blob_create_response::UploadTypeOneof;
-use crate::proto::api::BlobCreateRequest;
+use crate::proto::api::blob_create_response::{UploadTypeOneof, UploadTypesOneof};
+use crate::proto::api::{BlobCreateRequest, BlobCreateResponse, BlobGetRequest};
 use crate::retry::{jitter, RetryPolicy};
 
 /// Files at or above this size go through the blob path instead of inline
@@ -27,117 +18,147 @@ use crate::retry::{jitter, RetryPolicy};
 /// modal-rs `LARGE_FILE_BLOB_THRESHOLD_BYTES` (`blob_transfer.rs:8`).
 pub const LARGE_FILE_BLOB_THRESHOLD: usize = 4 * 1024 * 1024;
 
-/// Build the `BlobCreate` request (api.proto) — pure, no I/O.
-///
-/// Computes the content-addressed base64 SHA-256 + content length INTERNALLY (the
-/// side-effecting presigned-URL `PUT` stays in [`ModalClient::blob_create_and_put`]).
-/// `content_md5` is omitted (optional for the single-part sizes we use), matching
-/// the inline literal it replaces.
+/// The signed PUT must send the same Content-MD5 as the create request.
 pub(crate) fn build_blob_create_request(data: &[u8]) -> BlobCreateRequest {
-    let content_sha256_base64 =
-        base64::engine::general_purpose::STANDARD.encode(Sha256::digest(data));
+    let b64 = base64::engine::general_purpose::STANDARD;
     BlobCreateRequest {
-        content_md5: String::new(),
-        content_sha256_base64,
+        content_md5: b64.encode(Md5::digest(data)),
+        content_sha256_base64: b64.encode(Sha256::digest(data)),
         content_length: data.len() as i64,
     }
 }
 
+/// Each candidate URL is signed for its own blob ID. Keep them paired
+/// when retrying with the next provider after a failed transfer.
+fn upload_targets(resp: BlobCreateResponse) -> Result<Vec<(String, String)>> {
+    let targets = match (resp.upload_types_oneof, resp.upload_type_oneof) {
+        (Some(UploadTypesOneof::UploadUrls(urls)), _) => {
+            if urls.items.len() != resp.blob_ids.len() {
+                return Err(Error::build(
+                    "BlobCreate returned mismatched blob IDs and upload URLs",
+                ));
+            }
+            resp.blob_ids.into_iter().zip(urls.items).collect()
+        }
+        (None, Some(UploadTypeOneof::UploadUrl(url))) => vec![(resp.blob_id, url)],
+        (Some(UploadTypesOneof::Multiparts(_)), _)
+        | (None, Some(UploadTypeOneof::Multipart(_))) => {
+            return Err(Error::invalid("multipart blob uploads are unsupported"));
+        }
+        (None, None) => Vec::new(),
+    };
+    if targets.is_empty()
+        || targets
+            .iter()
+            .any(|(id, url)| id.is_empty() || url.is_empty())
+    {
+        return Err(Error::build(
+            "BlobCreate did not return a blob ID and upload URL",
+        ));
+    }
+    Ok(targets)
+}
+
 impl ModalClient {
-    /// Upload `data` as a single-part blob and return its `blob_id`.
-    ///
-    /// Steps (ported from modal-rs `upload_blob`, `blob_transfer.rs:20-66`):
-    /// 1. `BlobCreate` with the base64 SHA-256 + content length (md5 omitted —
-    ///    optional for the single-part sizes we use).
-    /// 2. Read the **singular** `upload_type_oneof`: a presigned URL → `PUT` the
-    ///    bytes (require a 2xx); a multipart plan → error (unsupported here).
-    /// 3. Return `resp.blob_id`.
-    pub(crate) async fn blob_create_and_put(&mut self, data: &[u8]) -> Result<String> {
-        // BlobCreate returns a presigned URL for the content-addressed sha;
-        // re-requesting is safe (a new URL for the same content), so retry on a
-        // transient reset.
+    pub(crate) async fn blob_create_and_put(&self, data: &[u8]) -> Result<String> {
         let req = build_blob_create_request(data);
+        let checksum = req.content_md5.clone();
         let resp = self
             .retry_rpc("blob_create", req, |mut stub, req| async move {
                 stub.blob_create(req).await
             })
             .await?;
 
-        let blob_id = resp.blob_id.clone();
-        match resp.upload_type_oneof {
-            Some(UploadTypeOneof::UploadUrl(url)) => {
-                put_blob_bytes(&url, data).await?;
-                Ok(blob_id)
+        let mut targets = upload_targets(resp)?.into_iter().peekable();
+        let http = http_client()?;
+        while let Some((id, url)) = targets.next() {
+            let request = http
+                .put(url)
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .header("Content-MD5", &checksum)
+                .body(data.to_vec());
+            match transfer(request, "upload PUT").await {
+                Ok(_) => return Ok(id),
+                Err(err) if targets.peek().is_none() => return Err(err),
+                Err(_) => continue,
             }
-            Some(UploadTypeOneof::Multipart(_)) => Err(Error::invalid(
-                "multipart blob uploads not yet supported (file exceeds the single-part limit)",
-            )),
-            None => Err(Error::build(
-                "BlobCreate response did not include an upload URL",
-            )),
         }
+        unreachable!("upload_targets guarantees a nonempty list")
+    }
+
+    pub(crate) async fn blob_get(&self, blob_id: String) -> Result<Vec<u8>> {
+        let req = BlobGetRequest {
+            blob_id,
+            ..Default::default()
+        };
+        let resp = self
+            .retry_rpc("blob_get", req, |mut stub, req| async move {
+                stub.blob_get(req).await
+            })
+            .await?;
+        let request = http_client()?.get(resp.download_url);
+        let bytes = transfer(request, "download GET")
+            .await?
+            .bytes()
+            .await
+            .map_err(|e| Error::build(format!("blob download failed: {}", e.without_url())))?;
+        Ok(bytes.to_vec())
     }
 }
 
-/// `PUT` `data` to a presigned URL with the octet-stream content type; require a
-/// 2xx response. Uses a fresh reqwest client (rustls; no system OpenSSL).
-///
-/// This is a plain object-store PUT (not gRPC), so `Error::is_transient` does not
-/// classify it. We add our own small retry with the same backoff shape as the
-/// control-plane unary policy: a reqwest timeout/connect error OR a `5xx`/`429`
-/// response is transient (the PUT is an idempotent same-key/same-bytes upload);
-/// any other `4xx` is terminal and surfaces immediately.
-async fn put_blob_bytes(url: &str, data: &[u8]) -> Result<()> {
+fn http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| Error::build(format!("blob HTTP client: {}", e.without_url())))
+}
+
+/// Retry idempotent transfers on timeouts, connection failures, 5xx and 429.
+/// Signed query strings must stay out of both retry logs and returned errors.
+async fn transfer(request: reqwest::RequestBuilder, operation: &str) -> Result<reqwest::Response> {
     let policy = RetryPolicy::default();
-    let http = reqwest::Client::new();
     let start = Instant::now();
     let mut delay = policy.base_delay;
     let mut attempt = 1u32;
-
     loop {
-        let outcome = http
-            .put(url)
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .body(data.to_vec())
+        let remaining = policy.total_deadline.saturating_sub(start.elapsed());
+        let outcome = request
+            .try_clone()
+            .ok_or_else(|| Error::build(format!("invalid blob {operation} request")))?
+            .timeout(remaining)
             .send()
             .await;
 
-        // Decide: Ok(()) on 2xx, Err(terminal) on a non-retryable failure, or
-        // Err(transient) flagged for retry.
-        let (err, transient): (Error, bool) = match outcome {
+        let (err, transient) = match outcome {
+            Ok(resp) if resp.status().is_success() => return Ok(resp),
             Ok(resp) => {
                 let status = resp.status();
-                if status.is_success() {
-                    return Ok(());
-                }
-                let retryable =
-                    status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS;
                 (
                     Error::build(format!(
-                        "blob upload PUT returned non-success status {status}"
+                        "blob {operation} returned non-success status {status}"
                     )),
-                    retryable,
+                    status.is_server_error() || status == reqwest::StatusCode::TOO_MANY_REQUESTS,
                 )
             }
             Err(e) => {
                 let retryable = e.is_timeout() || e.is_connect();
                 (
-                    Error::build(format!("blob upload PUT failed: {e}")),
+                    Error::build(format!("blob {operation} failed: {}", e.without_url())),
                     retryable,
                 )
             }
         };
 
-        let last_attempt = attempt >= policy.max_attempts;
-        let over_deadline = start.elapsed() + delay >= policy.total_deadline;
-        if !transient || last_attempt || over_deadline {
+        if !transient
+            || attempt >= policy.max_attempts
+            || start.elapsed() + delay >= policy.total_deadline
+        {
             return Err(err);
         }
         eprintln!(
-            "[retry] blob_put attempt {attempt}/{} after transient: {err}",
+            "[retry] blob {operation} attempt {attempt}/{} after transient: {err}",
             policy.max_attempts
         );
-        // Full jitter over [0, delay] (shared with the gRPC retry helper).
         tokio::time::sleep(jitter(delay)).await;
         delay = delay.mul_f64(policy.delay_factor).min(policy.max_delay);
         attempt += 1;
@@ -157,8 +178,8 @@ mod tests {
         // content_sha256_base64 is the base64 SHA-256 of the bytes.
         let want = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(data));
         assert_eq!(req.content_sha256_base64, want);
-        // md5 is omitted for the single-part path.
-        assert!(req.content_md5.is_empty(), "content_md5 stays empty");
+        let md5 = base64::engine::general_purpose::STANDARD.encode(Md5::digest(data));
+        assert_eq!(req.content_md5, md5);
     }
 
     #[test]

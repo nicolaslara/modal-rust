@@ -18,8 +18,8 @@
 //! The companion `src/bin/background_jobs.rs` is the runnable tour: the OFFLINE default
 //! runs the same job in-process with `.local()` (the result you would later `.get()`,
 //! computed with zero Modal, zero network); the live `.spawn()` + `.get(timeout)` shape
-//! compiles always and runs only with Modal credentials. `src/bin/modal_runner.rs` is
-//! the one-line runner.
+//! compiles always and runs only with Modal credentials. Pass `--large` to try
+//! the same job with a 3 MiB input and output.
 
 use modal_rust::function;
 use serde::{Deserialize, Serialize};

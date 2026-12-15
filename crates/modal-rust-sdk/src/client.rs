@@ -13,6 +13,7 @@ use crate::auth::AuthInterceptor;
 use crate::channel::build_channel;
 use crate::config::{read_modal_config, ModalConfig};
 use crate::error::Result;
+use crate::ops::payload::PayloadLimits;
 use crate::proto::api::modal_client_client::ModalClientClient;
 use crate::proto::api::{AppGetOrCreateRequest, ObjectCreationType};
 use crate::retry::retry_unary;
@@ -47,6 +48,7 @@ pub struct ModalClient {
     /// [`ModalClient::resolved_image_builder_version`]). Cached after the first
     /// `EnvironmentGetOrCreate` so repeated image builds don't re-fetch it.
     resolved_builder_version: Option<String>,
+    pub(crate) payload_limits: PayloadLimits,
 }
 
 impl ModalClient {
@@ -79,6 +81,7 @@ impl ModalClient {
             inner,
             config,
             resolved_builder_version: None,
+            payload_limits: PayloadLimits::default(),
         };
         client.client_hello().await?;
         Ok(client)

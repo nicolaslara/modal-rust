@@ -165,6 +165,27 @@ impl MockModalBuilder {
         self
     }
 
+    /// Set the response to `BlobCreate` for tests using a local object store.
+    pub fn on_blob_create<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&gen::BlobCreateRequest) -> Result<gen::BlobCreateResponse, Status>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.responses.on_blob_create = Some(boxed(f));
+        self
+    }
+
+    /// Set the response to `BlobGet` for tests using a local object store.
+    pub fn on_blob_get<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&gen::BlobGetRequest) -> Result<gen::BlobGetResponse, Status> + Send + Sync + 'static,
+    {
+        self.responses.on_blob_get = Some(boxed(f));
+        self
+    }
+
     /// ESCAPE HATCH: steer `function_map` (e.g. return EMPTY `pipelined_inputs` to
     /// force the SDK's fix-#3 `FunctionPutInputs` fallback, exercising the MAP path).
     pub fn on_function_map<F>(mut self, f: F) -> Self

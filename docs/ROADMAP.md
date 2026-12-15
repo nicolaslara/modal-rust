@@ -26,21 +26,15 @@ The [retry example](../examples/retries/tests/invocation.rs) exercises
 recovery and exhaustion on unchanged input through the mock control plane.
 See [retry behavior and limits](PARITY.md#retries-and-side-effects).
 
-### 3. Support large function arguments and results
+### 3. Large function arguments and results
 
-Invocation arguments are always sent inline, and blob-backed outputs are
-explicitly rejected. Source and Volume upload support does not cover function
-payloads. Go uploads arguments using size thresholds from function metadata and
-downloads blob-backed results. See
-[`ops/invoke.rs`](../crates/modal-rust-sdk/src/ops/invoke.rs).
-
-Acceptance criteria:
-
-- Select inline or blob transport using function metadata and appropriate
-  synchronous/asynchronous defaults. Apply it to remote, spawn, and map calls.
-- Download and decode blob-backed results through the same typed result path as
-  inline results. Test payloads below, at, and above the threshold, plus upload
-  and download failures, through the public invocation interface.
+Implemented for single-part uploads in this checkout. The
+[payload code](../crates/modal-rust-sdk/src/ops/payload.rs) checks the encoded
+size of each argument tuple. [Public client tests](../crates/modal-rust-sdk/tests/mock_blob_payloads.rs)
+use local HTTP and gRPC servers to verify both thresholds, mixed blob and
+inline results, and transfer failures. The
+[background job example](../examples/background-jobs#large-payloads) checks
+a 3 MiB round trip. Multipart uploads and streaming transfers remain open.
 
 ### 4. Make retries safe and cancellation and deadlines explicit
 
@@ -78,7 +72,7 @@ for the offline checks.
 
 See the [Python comparison](PARITY.md) for what works today.
 
-- **Invocation.** Support blob-backed arguments and results, streaming maps
+- **Invocation.** Support multipart uploads, streaming maps
   and explicit error handling per input.
 - **Resources.** Support separate requests and limits for `cpu` and `memory`.
   Add a way to import a local environment file as a secret.

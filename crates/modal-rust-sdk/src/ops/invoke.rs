@@ -26,13 +26,11 @@ use crate::codec;
 use crate::error::{Error, Result};
 use crate::ops::input_retry::{build_function_retry_inputs_request, ClientRetries, RetryDelays};
 use crate::ops::map_retry::MapRetries;
-use crate::ops::{describe_failure, result_status, ResultState};
-use crate::proto::api::function_input::ArgsOneof;
-use crate::proto::api::generic_result::{DataOneof, GenericStatus};
+use crate::ops::{result_status, ResultState};
+use crate::proto::api::generic_result::GenericStatus;
 use crate::proto::api::{
     DataFormat, FunctionCallInvocationType, FunctionCallType, FunctionGetOutputsRequest,
-    FunctionInput, FunctionMapRequest, FunctionPutInputsItem, FunctionPutInputsRequest,
-    GenericResult,
+    FunctionMapRequest, FunctionPutInputsItem, FunctionPutInputsRequest, GenericResult,
 };
 
 /// Per-poll timeout (seconds) for `FunctionGetOutputs` long-poll reconnects.
@@ -56,8 +54,7 @@ const DEFAULT_INVOKE_DEADLINE: Duration = Duration::from_secs(600);
 /// A decoded function output plus the wire format it arrived in.
 #[derive(Debug, Clone)]
 pub struct Invocation {
-    /// Raw result bytes (inline `GenericResult.data`). Empty if the function
-    /// returned nothing inline (blob results are deferred — see below).
+    /// Raw result bytes from inline data or a downloaded blob.
     pub data: Vec<u8>,
     /// The wire format of `data` (`DATA_FORMAT_CBOR` for our recipe).
     pub data_format: DataFormat,
@@ -192,8 +189,7 @@ impl ModalClient {
     /// Low-level invoke: enqueue already-CBOR-encoded `(args, kwargs)` bytes and
     /// return the raw [`Invocation`] (bytes + format) without decoding.
     ///
-    /// Drives the full fix-#3 sequence. Inline args only (small payloads); blob
-    /// upload for oversized args is deferred to a later milestone.
+    /// Arguments above the function's inline limit are uploaded before submission.
     pub async fn invoke_raw(
         &mut self,
         function_id: &str,
@@ -211,23 +207,17 @@ impl ModalClient {
         args_serialized: Vec<u8>,
         deadline: Duration,
     ) -> Result<Invocation> {
-        let item = FunctionPutInputsItem {
-            idx: 0,
-            input: Some(FunctionInput {
-                data_format: DataFormat::Cbor as i32,
-                final_input: false,
-                method_name: None,
-                args_oneof: Some(ArgsOneof::Args(args_serialized)),
-            }),
-            ..Default::default()
-        };
+        let invocation = FunctionCallInvocationType::Sync;
+        let item = self
+            .input_item(function_id, invocation, 0, args_serialized)
+            .await?;
 
         // Steps 1+2 — UNARY+SYNC FunctionMap with the input pipelined, then the fix-#3
         // FunctionPutInputs fallback when the server did not enqueue it. See
         // [`ModalClient::enqueue_pipelined`] for the shared sequence + the
         // double-enqueue caveat (idempotent `add`; poll reads exactly ONE output).
         let call = self
-            .enqueue_pipelined(function_id, FunctionCallInvocationType::Sync, item)
+            .enqueue_pipelined(function_id, invocation, item)
             .await?;
 
         // Step 3 — poll FunctionGetOutputs until the result arrives. When the server
@@ -273,7 +263,13 @@ impl ModalClient {
                 &mut last_entry_id,
             )
             .await?;
-        into_invocation(result, data_format)
+        self.read_invocation(
+            result,
+            data_format,
+            "function call",
+            deadline.saturating_sub(started.elapsed()),
+        )
+        .await
     }
 
     /// Wait for a SYNC call's result, retrying its input the way the official client
@@ -297,7 +293,7 @@ impl ModalClient {
         let expected = [retries.input_jwt.clone()];
         let mut delays = RetryDelays::new(retries.policy);
 
-        loop {
+        let (result, data_format) = loop {
             let (result, data_format) = self
                 .next_output(
                     function_call_id,
@@ -311,7 +307,7 @@ impl ModalClient {
 
             let status = GenericStatus::try_from(result.status).unwrap_or(GenericStatus::Failure);
             if matches!(status, GenericStatus::Success | GenericStatus::Terminated) {
-                return into_invocation(result, data_format);
+                break (result, data_format);
             }
             if status != GenericStatus::InternalFailure {
                 match delays.next_delay() {
@@ -320,7 +316,7 @@ impl ModalClient {
                     Some(delay) if started.elapsed() + delay <= deadline => {
                         tokio::time::sleep(delay).await;
                     }
-                    _ => return into_invocation(result, data_format),
+                    _ => break (result, data_format),
                 }
             }
 
@@ -329,7 +325,14 @@ impl ModalClient {
                 stub.function_retry_inputs(req).await
             })
             .await?;
-        }
+        };
+        self.read_invocation(
+            result,
+            data_format,
+            "function call",
+            deadline.saturating_sub(started.elapsed()),
+        )
+        .await
     }
 
     /// Long-poll until the call has an output whose result is finished, and return
@@ -420,23 +423,17 @@ impl ModalClient {
         function_id: &str,
         args_serialized: Vec<u8>,
     ) -> Result<String> {
-        let item = FunctionPutInputsItem {
-            idx: 0,
-            input: Some(FunctionInput {
-                data_format: DataFormat::Cbor as i32,
-                final_input: false,
-                method_name: None,
-                args_oneof: Some(ArgsOneof::Args(args_serialized)),
-            }),
-            ..Default::default()
-        };
+        let invocation = FunctionCallInvocationType::Async;
+        let item = self
+            .input_item(function_id, invocation, 0, args_serialized)
+            .await?;
 
         // Steps 1+2 — UNARY+ASYNC FunctionMap with the input pipelined, then the
         // fix-#3 FunctionPutInputs fallback. Same shared sequence as `.remote()` but
         // ASYNC (Python `spawn`, _functions.py:1878); see
         // [`ModalClient::enqueue_pipelined`] for the double-enqueue caveat.
         let function_call_id = self
-            .enqueue_pipelined(function_id, FunctionCallInvocationType::Async, item)
+            .enqueue_pipelined(function_id, invocation, item)
             .await?
             .function_call_id;
 
@@ -538,39 +535,25 @@ impl ModalClient {
                     Error::build("FunctionGetOutputs item had no result".to_string())
                 })?;
                 let state = result_status(Some(&result));
-                if !retries.is_final(
-                    item.idx,
-                    item.retry_count,
-                    state,
-                    deadline.saturating_sub(started.elapsed()),
-                ) {
+                if state == ResultState::Pending
+                    || !retries.is_final(
+                        item.idx,
+                        item.retry_count,
+                        state,
+                        deadline.saturating_sub(started.elapsed()),
+                    )
+                {
                     continue;
                 }
-                match state {
-                    ResultState::Success => {
-                        let data = match result.data_oneof {
-                            Some(DataOneof::Data(bytes)) => bytes,
-                            Some(DataOneof::DataBlobId(_)) => {
-                                return Err(Error::build(
-                                    "function returned a blob result; blob fetch is not yet \
-                                     implemented (inline results only for now)"
-                                        .to_string(),
-                                ));
-                            }
-                            None => Vec::new(),
-                        };
-                        let inv = Invocation { data, data_format };
-                        // Reorder by the input ordinal. Duplicate idxs (e.g. a
-                        // retried enqueue) are idempotent on the BTreeMap key.
-                        got.insert(item.idx, inv.decode_cbor()?);
-                    }
-                    ResultState::Failure(status) => {
-                        return Err(invocation_failure("map function call", status, &result));
-                    }
-                    // Finished output with UNSPECIFIED status is unexpected; skip and
-                    // keep polling rather than mis-decoding.
-                    ResultState::Pending => {}
-                }
+                let inv = self
+                    .read_invocation(
+                        result,
+                        data_format,
+                        "map function call",
+                        deadline.saturating_sub(started.elapsed()),
+                    )
+                    .await?;
+                got.insert(item.idx, inv.decode_cbor()?);
             }
             retries.send_pending(self, started, deadline).await?;
         }
@@ -602,7 +585,18 @@ impl ModalClient {
         K: Serialize,
     {
         let n = inputs.len();
-        // Step 1 — open the MAP call EMPTY.
+        // Prepare each input before opening the call. A failed upload must
+        // leave no map awaiting inputs on the server.
+        let mut items = Vec::with_capacity(n);
+        for (i, (args, kwargs)) in inputs.iter().enumerate() {
+            let encoded = codec::encode(&(args, kwargs))?;
+            items.push(
+                self.input_item(function_id, invocation_type, i as i32, encoded)
+                    .await?,
+            );
+        }
+
+        // Step 2 — open the MAP call EMPTY.
         let map_req =
             build_function_map_request(function_id, FunctionCallType::Map, invocation_type, vec![]);
         let map = self
@@ -617,22 +611,6 @@ impl ModalClient {
             ));
         }
 
-        // Step 2 — build N items with sequential idx (the input ordinal IS the
-        // ordering key). Step 3 — enqueue all N under the open call.
-        let mut items = Vec::with_capacity(n);
-        for (i, (args, kwargs)) in inputs.iter().enumerate() {
-            let encoded = codec::encode(&(args, kwargs))?;
-            items.push(FunctionPutInputsItem {
-                idx: i as i32,
-                input: Some(FunctionInput {
-                    data_format: DataFormat::Cbor as i32,
-                    final_input: false,
-                    method_name: None,
-                    args_oneof: Some(ArgsOneof::Args(encoded)),
-                }),
-                ..Default::default()
-            });
-        }
         let mut retries = MapRetries::new(
             invocation_type == FunctionCallInvocationType::Sync && map.sync_client_retries_enabled,
             map.retry_policy,
@@ -689,7 +667,11 @@ impl ModalClient {
 
 // The adapter controls repr(exc). Inspect the failed result only after retry
 // handling, never normal response data or arbitrary traceback text.
-fn invocation_failure(context: &str, status: GenericStatus, result: &GenericResult) -> Error {
+pub(crate) fn invocation_failure(
+    context: &str,
+    status: GenericStatus,
+    result: &GenericResult,
+) -> Error {
     if status == GenericStatus::Failure {
         if let Some(raw) = result
             .exception
@@ -698,32 +680,7 @@ fn invocation_failure(context: &str, status: GenericStatus, result: &GenericResu
             return Error::Handler(raw.to_owned());
         }
     }
-    Error::build(describe_failure(context, status, result))
-}
-
-/// Turn a finished result into the call's [`Invocation`], or the error a failed
-/// result stands for.
-fn into_invocation(result: GenericResult, data_format: DataFormat) -> Result<Invocation> {
-    match result_status(Some(&result)) {
-        ResultState::Success => {
-            let data = match result.data_oneof {
-                Some(DataOneof::Data(bytes)) => bytes,
-                Some(DataOneof::DataBlobId(_)) => {
-                    return Err(Error::build(
-                        "function returned a blob result; blob fetch is not yet \
-                         implemented (inline results only for now)"
-                            .to_string(),
-                    ));
-                }
-                None => Vec::new(),
-            };
-            Ok(Invocation { data, data_format })
-        }
-        ResultState::Failure(status) => Err(invocation_failure("function call", status, &result)),
-        ResultState::Pending => Err(Error::build(
-            "function call output had no finished result".to_string(),
-        )),
-    }
+    Error::build(crate::ops::describe_failure(context, status, result))
 }
 
 /// Reassemble a by-`idx` output map into a `Vec` in INPUT ORDER (idx `0..n`).
@@ -753,10 +710,18 @@ fn reassemble_in_order<R>(mut got: std::collections::BTreeMap<i32, R>, n: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proto::api::{function_input::ArgsOneof, FunctionInput};
     use std::collections::HashMap;
 
-    #[test]
-    fn only_a_tagged_failure_identifies_a_rust_handler_error() {
+    #[tokio::test]
+    async fn only_a_tagged_failure_identifies_a_rust_handler_error() {
+        use crate::proto::api::generic_result::DataOneof;
+        let mock = modal_rust_testkit::MockModal::start().await.unwrap();
+        let config = crate::ModalConfig {
+            server_url: mock.url(),
+            ..crate::ModalConfig::from_credentials("ak-mock", "as-mock").unwrap()
+        };
+        let client = ModalClient::from_config(config).await.unwrap();
         let marker = "modal-rust:function-error:v1:opaque";
         let result = GenericResult {
             status: GenericStatus::Success as i32,
@@ -764,7 +729,15 @@ mod tests {
             exception: marker.into(),
             ..Default::default()
         };
-        let success = into_invocation(result.clone(), DataFormat::Cbor).unwrap();
+        let success = client
+            .read_invocation(
+                result.clone(),
+                DataFormat::Cbor,
+                "function call",
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
         assert_eq!(success.decode_cbor::<String>().unwrap(), marker);
         for (status, exception) in [
             (GenericStatus::Terminated, marker.to_owned()),
@@ -776,7 +749,14 @@ mod tests {
                 ..result.clone()
             };
             assert!(matches!(
-                into_invocation(failure, DataFormat::Cbor),
+                client
+                    .read_invocation(
+                        failure,
+                        DataFormat::Cbor,
+                        "function call",
+                        Duration::from_secs(5)
+                    )
+                    .await,
                 Err(Error::Build(_))
             ));
         }

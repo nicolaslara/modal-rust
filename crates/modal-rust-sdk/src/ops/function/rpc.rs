@@ -310,6 +310,8 @@ impl ModalClient {
             })
             .await?;
 
+        self.payload_limits
+            .record(&resp.function_id, resp.handle_metadata.as_ref());
         created_function_from_response(resp)
     }
 
@@ -338,6 +340,8 @@ impl ModalClient {
                 "FunctionGet for '{app_name}/{function_name}' returned an empty function_id"
             )));
         }
+        self.payload_limits
+            .record(&resp.function_id, resp.handle_metadata.as_ref());
         Ok(resp.function_id)
     }
 }

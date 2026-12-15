@@ -89,6 +89,9 @@ can submit work while another call waits for a result. The published
   Redeploy existing apps to pick up the fix for crossed replies.
 - **Make writes safe to repeat.** [Retries](examples/retries) can run the
   same input again after a handler returns `Err`. A lost reply can also cause a replay.
+- **Size your inputs.** This checkout [uploads large arguments and downloads
+  blob results](docs/reference.md#function-payloads). Payloads must fit in
+  memory. The published 0.1.0-alpha.4 client requires inline payloads.
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
 - **Check the limitations** on [payloads and cancellation](crates/modal-rust-sdk/README.md#known-invocation-limits).

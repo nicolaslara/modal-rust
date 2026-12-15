@@ -46,7 +46,7 @@ definition or generated method alone does not imply a supported high-level API.
 | Secrets | Named lookup with required keys and creation from an environment map through `SecretGetOrCreate` | No update, delete, or list wrapper |
 | Dicts | Named lookup/create, get, put, put-if-absent, pop, contains, length, clear, and delete | No iteration, ephemeral lifecycle, or high-level batch update |
 | Queues | Named lookup/create, put/put-many, get/get-many, blocking polling, length, clear, and delete | Default partition only; no exposed partition or time-to-live settings, iteration, ephemeral lifecycle, or block-on-full put retry |
-| Blobs | `BlobCreate` plus single-part HTTP upload for large mount files | Multipart upload is rejected; blob download and function-payload offloading are not implemented |
+| Blobs | `BlobCreate` and HTTP PUT for mount files and function inputs, `BlobGet` and HTTP GET for results | Buffered transfers and single-part uploads |
 | Offline planning | Image and function request projections used by the facade's dry-run/dump tools | Request inspection does not execute or validate a deployment |
 
 Implementation references: [client](src/client.rs),
@@ -68,6 +68,12 @@ Function arguments use Concise Binary Object Representation (CBOR) to encode
 `(args, kwargs)`. The low-level `invoke_cbor` API accepts these values directly.
 The facade uses that transport to carry `(entrypoint, input_json)` and receives
 a JSON envelope as a CBOR string.
+
+The [input size check](src/ops/payload.rs) applies per encoded tuple, including
+each map item. Function creation and lookup supply the general and asynchronous
+limits. Missing limits default to 2 MiB and 8 KiB respectively. Spawned inputs
+must meet both limits to stay inline. Only larger tuples use blob storage.
+Client clones share the limits for each resolved function ID.
 
 Raw function results retain their format and bytes. Typed CBOR decoding rejects
 other formats; function results in Python's pickle format are not automatically
@@ -94,9 +100,10 @@ tracks the acceptance criteria.
    policy. Each map entry has its own retry budget. The facade recovers
    tagged `Error::Handler` failures as structured Rust errors. Very large
    errors can lose details. See [limits](../../docs/reference.md#execution-model).
-3. **Function payloads are inline-only.** Arguments are not uploaded to blobs,
-   and blob-backed outputs are rejected. Mount and Volume upload support does
-   not provide large-payload support for function calls.
+3. **Blob transfers are buffered.** Uploads require a single part. A large
+   batch of individually inline arguments can still hit a request size limit.
+   For [large inputs](../../docs/reference.md#function-payloads), budget memory
+   for the encoded bytes as well as your data.
 4. **Retries lack complete safety and cancellation semantics.** Transport retries
    do not retain an idempotency key, so a lost enqueue response can lead to
    duplicate work. There is no public remote call cancellation API. Deadline
