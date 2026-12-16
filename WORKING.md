@@ -91,7 +91,7 @@ Every task needs evidence before completion. Match depth to scope:
 
 **CI gate:** `scripts/ci-gate.sh` is the canonical pre-push command — it mirrors
 `.github/workflows/ci.yml` command-for-command (fmt, both clippy lints, tests,
-whitespace), so a green local gate means a green CI. The `.githooks/pre-push`
+light consumer, offline examples and whitespace). The `.githooks/pre-push`
 hook (enable: `git config core.hooksPath .githooks`) runs the fast half.
 
 Record skipped verification in the task or `knowledge.md` with a reason.
@@ -175,10 +175,10 @@ it does not. Record intentional version pins in the relevant workpad.
 
 ## CI
 
-Once a Cargo workspace exists, GitHub Actions enforces the deterministic
-unattended subset: `cargo fmt --check`, `cargo clippy --all-targets -- -D
-warnings`, `cargo test`, and `git diff --check` — all on `default-members` (which
-excludes the CUDA-only `example-burn-add`; `--workspace`/`--all-features` are
-avoided so the no-CUDA CI box stays green). Live Modal runs, deploys, and GPU
-smokes are opt-in and stay out of unattended CI (they cost money and need
-credentials).
+GitHub Actions runs formatting, both Clippy checks, tests and whitespace
+checks. The [light consumer](tests/light-consumer) runs separately because
+the default members enable the client. Hosted builds disable incremental
+compilation and debug symbols to limit disk use. The
+[example harness](scripts/check-examples.sh) runs with `SKIP_LIVE=1`.
+It verifies the literal README commands and executes the local ones.
+Live calls, deployments and GPU tests require separate opt-in runs.

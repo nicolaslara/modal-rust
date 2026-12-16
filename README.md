@@ -205,6 +205,11 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 | Understand the runner and client | [Execution model](docs/reference.md#execution-model) and [Rust SDK](crates/modal-rust-sdk/README.md) |
 | Contribute | [Roadmap](docs/ROADMAP.md) and [verification commands](scripts/ci-gate.sh) |
 
+Before submitting a change, run `bash scripts/ci-gate.sh` from the repository root.
+It checks the [quickstart without the client feature](tests/light-consumer/light.rs)
+and runs the [offline examples](scripts/check-examples.sh). It verifies that the remote
+command matches the live test and skips calls to Modal.
+
 ## License
 
 MIT or Apache-2.0, at your option.

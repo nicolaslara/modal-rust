@@ -3045,6 +3045,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "light-consumer"
+version = "0.0.0"
+dependencies = [
+ "modal-rust",
+ "quickstart",
+ "tokio",
+]
+
+[[package]]
 name = "linkme"
 version = "0.3.38"
 source = "registry+https://github.com/rust-lang/crates.io-index"

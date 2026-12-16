@@ -38,6 +38,10 @@ run cargo +"$RUST_TOOLCHAIN" clippy -p modal-rust -p modal-rust-macros -- -D war
 # ci.yml step: Test
 run cargo +"$RUST_TOOLCHAIN" test
 
+# Keep remote examples disabled even when the developer has Modal credentials.
+run bash scripts/check-light.sh
+run env SKIP_LIVE=1 bash scripts/check-examples.sh
+
 # ci.yml step: Check Whitespace
 run git diff --check
 
