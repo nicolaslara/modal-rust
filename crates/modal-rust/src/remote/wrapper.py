@@ -342,33 +342,51 @@ def _serve_child(env):
     return _SERVE
 
 
+def _valid_reply(line):
+    if not line.endswith("\n"):
+        return False
+    reply = json.loads(line)
+    if not isinstance(reply, dict):
+        return False
+    if reply.get("ok") is True:
+        return "value" in reply
+    error = reply.get("error")
+    return (
+        reply.get("ok") is False
+        and isinstance(error, dict)
+        and isinstance(error.get("kind"), str)
+        and isinstance(error.get("message"), str)
+    )
+
+
 def _run_serve(entrypoint, input_json, env):
-    # Frame ONE request as a single JSON line and read ONE envelope line back. The
-    # request carries the SAME entrypoint + per-call input JSON the one-shot CLI takes;
-    # the response is the SAME frozen one-line envelope. On any pipe/child failure, fall
-    # back to a fresh one-shot exec (never lose a call to a broken serve child).
+    global _SERVE
     proc = _serve_child(env)
     frame = json.dumps({"entrypoint": entrypoint, "input": input_json})
     try:
         proc.stdin.write(frame + "\n")
         proc.stdin.flush()
         line = proc.stdout.readline()
-    except Exception as e:
-        print(f"[run] serve child IO failed ({e!r}); falling back to one-shot", file=sys.stderr)
-        global _SERVE
+        if line:
+            if not _valid_reply(line):
+                raise ValueError("invalid envelope")
+            return line.strip()
+    except OSError as exc:
         _SERVE = None
-        return _run_one_shot(entrypoint, input_json, env)
-    out = line.strip()
-    if not out:
-        # The child closed its stdout (crash/EOF): drop it and fall back one-shot.
-        print(
-            f"[run] serve child produced no envelope (exit={proc.poll()}); "
-            "falling back to one-shot",
-            file=sys.stderr,
-        )
+        print(f"[run] serve pipe failed ({exc!r}), one-shot fallback", file=sys.stderr)
+    except BaseException as exc:
+        # A bad line or interrupted read can leave the actual reply queued.
+        # Retire the child under the lock without replaying the handler.
         _SERVE = None
-        return _run_one_shot(entrypoint, input_json, env)
-    return out
+        with proc:
+            proc.kill()
+        if isinstance(exc, (ValueError, RecursionError)):
+            raise RuntimeError("modal_runner returned an invalid serve reply") from None
+        raise
+    else:
+        _SERVE = None
+        print(f"[run] serve child EOF (exit={proc.poll()}), one-shot fallback", file=sys.stderr)
+    return _run_one_shot(entrypoint, input_json, env)
 
 
 def _run_one_shot(entrypoint, input_json, env):
@@ -439,7 +457,7 @@ class _RustHandlerError(Exception):
 
 def handler(entrypoint, input_json):
     out = _dispatch(entrypoint, input_json)
-    # Avoid parsing large successful values on the normal path.
+    # Only function errors need conversion to a Modal exception.
     if '"function_error"' in out:
         envelope = json.loads(out)
         if envelope.get("ok") is False and envelope["error"]["kind"] == "function_error":

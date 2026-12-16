@@ -71,7 +71,7 @@ class _RustHandlerError(Exception):
 
 def handler(entrypoint, input_json):
     out = _dispatch(entrypoint, input_json)
-    # Avoid parsing large successful values on the normal path.
+    # Only function errors need conversion to a Modal exception.
     if '"function_error"' in out:
         envelope = json.loads(out)
         if envelope.get("ok") is False and envelope["error"]["kind"] == "function_error":
@@ -94,6 +94,23 @@ def _dispatch(entrypoint, input_json):
         return _exchange(entrypoint, input_json)
 
 
+def _valid_reply(line):
+    if not line.endswith("\n"):
+        return False
+    reply = json.loads(line)
+    if not isinstance(reply, dict):
+        return False
+    if reply.get("ok") is True:
+        return "value" in reply
+    error = reply.get("error")
+    return (
+        reply.get("ok") is False
+        and isinstance(error, dict)
+        and isinstance(error.get("kind"), str)
+        and isinstance(error.get("message"), str)
+    )
+
+
 def _exchange(entrypoint, input_json):
     if not _serve_enabled():
         return _run_one_shot(entrypoint, input_json)
@@ -104,16 +121,26 @@ def _exchange(entrypoint, input_json):
         proc.stdin.write(frame + "\n")
         proc.stdin.flush()
         line = proc.stdout.readline()
-    except Exception as e:
-        print(f"[deploy] serve child IO failed ({e!r}); one-shot fallback", file=sys.stderr)
+        if line:
+            if not _valid_reply(line):
+                raise ValueError("invalid envelope")
+            return line.strip()
+    except OSError as exc:
         _SERVE = None
-        return _run_one_shot(entrypoint, input_json)
-    out = line.strip()
-    if not out:
-        print(f"[deploy] serve child EOF (exit={proc.poll()}); one-shot fallback", file=sys.stderr)
+        print(f"[deploy] serve pipe failed ({exc!r}), one-shot fallback", file=sys.stderr)
+    except BaseException as exc:
+        # A bad line or interrupted read can leave the actual reply queued.
+        # Retire the child under the lock without replaying the handler.
         _SERVE = None
-        return _run_one_shot(entrypoint, input_json)
-    return out
+        with proc:
+            proc.kill()
+        if isinstance(exc, (ValueError, RecursionError)):
+            raise RuntimeError("modal_runner returned an invalid serve reply") from None
+        raise
+    else:
+        _SERVE = None
+        print(f"[deploy] serve child EOF (exit={proc.poll()}), one-shot fallback", file=sys.stderr)
+    return _run_one_shot(entrypoint, input_json)
 
 
 def _make_web_handler(entrypoint):

@@ -1,9 +1,8 @@
 //! modal-rust runtime: the frozen runner protocol seam.
 //!
 //! This crate is recompiled on **every** dev run and baked into **every** deploy
-//! image, so it keeps a minimal dependency surface (only `serde`, `serde_json`,
-//! `inventory`, and a hand-rolled arg parser) — no Modal / network / Python deps
-//! (boundaries.md §1).
+//! image. It uses Serde, inventory and, on Unix, rustix for output isolation.
+//! It has no Modal, network or Python dependencies.
 //!
 //! It provides:
 //! - [`HandlerFn`] — a bare `fn` pointer (static dispatch — no `Box<dyn>`, no
@@ -672,6 +671,23 @@ fn read_input(source: &InputSource) -> Result<Vec<u8>, ArgError> {
     }
 }
 
+// A handler, its libraries and any subprocesses all inherit descriptor 1.
+// Keep a private, close-on-exec copy of the reply pipe for the runner's lifetime.
+// Redirect once at process startup so even late writes land on stderr.
+#[cfg(unix)]
+fn protocol_output() -> std::io::Result<std::fs::File> {
+    use std::os::fd::AsFd;
+
+    let replies = std::io::stdout().as_fd().try_clone_to_owned()?;
+    rustix::stdio::dup2_stdout(std::io::stderr())?;
+    Ok(replies.into())
+}
+
+#[cfg(not(unix))]
+fn protocol_output() -> std::io::Result<std::io::Stdout> {
+    Ok(std::io::stdout())
+}
+
 /// Parse the runner flags, dispatch into `registry`, and print **exactly one** JSON
 /// envelope to stdout (all diagnostics to stderr). Returns the process exit code:
 /// `0` on success, `1` on any failure (boundaries.md §2). Installs a panic hook so
@@ -682,7 +698,16 @@ fn read_input(source: &InputSource) -> Result<Vec<u8>, ArgError> {
 /// even when the entrypoint name is also unknown.
 pub fn run_cli(registry: Registry) -> i32 {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    run_cli_with_args(registry, &argv, &mut std::io::stdout())
+    if argv.first().map(String::as_str) == Some("--web-server") {
+        return run_web_server(registry, &argv[1..]);
+    }
+    match protocol_output() {
+        Ok(mut out) => run_cli_with_args(registry, &argv, &mut out),
+        Err(e) => {
+            eprintln!("modal_runner: cannot isolate replies: {e}");
+            1
+        }
+    }
 }
 
 /// The testable core of [`run_cli`]: takes explicit argv and an output sink so the
@@ -972,9 +997,13 @@ struct FrameKind {
 /// per-call `(entrypoint, input_json) -> envelope` contract, the five error kinds, and
 /// FILE-mode are all UNCHANGED.
 pub fn run_serve(registry: Registry) -> i32 {
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout();
-    run_serve_with_io(registry, stdin.lock(), &mut out)
+    match protocol_output() {
+        Ok(mut out) => run_serve_with_io(registry, std::io::stdin().lock(), &mut out),
+        Err(e) => {
+            eprintln!("modal_runner --serve: cannot isolate replies: {e}");
+            1
+        }
+    }
 }
 
 /// The testable core of [`run_serve`]: takes an explicit `BufRead` input and an output

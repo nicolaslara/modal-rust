@@ -31,3 +31,8 @@ anyhow = "1"
 # assert the frozen `--describe`/dispatch shape. The shipped library/runner needs no
 # direct serde_json — it goes through the facade — so this stays out of [dependencies].
 serde_json = "1"
+
+# The test binary doubles as the runner so it owns the process's standard streams.
+[[test]]
+name = "stdout"
+harness = false

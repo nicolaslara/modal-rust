@@ -81,8 +81,10 @@ for each other. Use `.map()` across containers for parallel work.
 
 The [overlap test](../examples/own-runner-bin/tests/overlap.py) pauses the
 first caller after writing its request. It checks both replies with a warm
-child, during a restart and after recovery. Redeploy existing apps to pick up
-the new adapter.
+child, during a restart and after recovery. The [output isolation test](../examples/own-runner-bin/tests/stdout.py)
+checks that handler logs cannot shift replies between callers on Unix.
+Rebuild with this checkout's runtime and redeploy with its adapters to pick
+up both protections. See [runner output](reference.md#execution-model).
 
 The published Rust 0.1.0-alpha.4 client serializes calls on one `App`.
 In this checkout, [independent calls](../examples/ways-to-call#concurrent-calls)
