@@ -13,6 +13,8 @@ members = [
     # crate depends on it — it is a `[dev-dependencies]` of the facade/SDK test
     # targets only.
     "crates/modal-rust-testkit",
+    # Test separately so the CLI and facade tests cannot enable the client.
+    "tests/light-consumer",
     # The README quickstart, as a real compiled+tested crate (the cleanest newcomer
     # surface: single `modal-rust` dep, 3-line #[function], NO runner bin — the CLI
     # generates it). A drift-guard test asserts the README's quickstart block IS this crate's source.

@@ -1,0 +1,14 @@
+[package]
+name = "light-consumer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[test]]
+name = "light"
+path = "light.rs"
+
+[dev-dependencies]
+modal-rust = { path = "../../crates/modal-rust" }
+quickstart = { path = "../../examples/quickstart" }
+tokio = { version = "1", features = ["macros", "rt"] }
