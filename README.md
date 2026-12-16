@@ -86,7 +86,9 @@ can submit work while another call waits for a result. The published
 
 - **Use separate containers for parallel execution.** Each adapter handles
   [one runner request at a time](docs/PARITY.md#concurrent-inputs).
-  Redeploy existing apps to pick up the fix for crossed replies.
+- **Rebuild and redeploy to isolate handler logs.** Use this checkout for
+  both the CLI and the app's Rust dependencies. The published 0.1.0-alpha.4
+  runner can mistake printed output for a [reply](docs/reference.md#execution-model).
 - **Make writes safe to repeat.** [Retries](examples/retries) can run the
   same input again after a handler returns `Err`. A lost reply can also cause a replay.
 - **Size your inputs.** This checkout [uploads large arguments and downloads

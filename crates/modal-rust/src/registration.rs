@@ -476,8 +476,16 @@ pub fn package_from_inventory() -> Option<&'static str> {
 
 /// Run the macro-backed runner CLI from facade inventory.
 pub fn run_cli_from_inventory() -> i32 {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    run_cli_with_args_from_inventory(&argv, &mut std::io::stdout())
+    // Only --describe needs the facade's metadata. Handler dispatch goes
+    // through the runtime's process entry points to isolate the reply pipe.
+    match std::env::args().nth(1).as_deref() {
+        Some("--describe") => {
+            let (registry, configs) = from_inventory_with_configs();
+            emit_describe(&registry, &configs, &mut std::io::stdout())
+        }
+        Some("--serve") => modal_rust_runtime::run_serve(registry_from_inventory()),
+        _ => modal_rust_runtime::run_cli(registry_from_inventory()),
+    }
 }
 
 /// Testable core of [`run_cli_from_inventory`].

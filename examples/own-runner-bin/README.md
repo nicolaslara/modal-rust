@@ -38,3 +38,16 @@ cargo test -p own-runner-bin --test overlap
 The test starts the Rust binary in serve mode. Two callers submit different
 log sources to each Python adapter. The test checks that each caller gets its
 own source when the child is warm, when it exits and after it restarts.
+
+## Check handler logging on Unix
+
+Use `eprintln!` for diagnostics, including startup logs written before the
+runner starts. From the repository root, run the regression with Python 3.
+
+```bash
+cargo test -p own-runner-bin --test stdout
+```
+
+A test-only handler prints ordinary text and a valid-looking reply, then
+starts a child process that prints another line. The test checks the three
+replies on both adapters, the one-shot output and recovery after a bad frame.

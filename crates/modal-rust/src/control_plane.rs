@@ -1520,7 +1520,7 @@ for name, attr in zip(sys.argv[2::2], sys.argv[3::2]):
     fn = scope[attr]
     for args, payload in [((), "{}"), ((name, "{ }"), "{ }")]:
         response = '{"ok":true,"value":42}'
-        pipe = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(response), poll=lambda:None)
+        pipe = types.SimpleNamespace(stdin=io.StringIO(), stdout=io.StringIO(response + "\n"), poll=lambda:None)
         scope["_SERVE"] = pipe
         assert fn(*args) == response
         assert json.loads(pipe.stdin.getvalue()) == {"entrypoint": name, "input": payload}

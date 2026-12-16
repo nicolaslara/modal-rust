@@ -217,12 +217,24 @@ input to an importable Python adapter on Modal. The [run adapter](../crates/moda
 builds mounted source on a cache miss. The [deploy adapter](../crates/modal-rust/src/deploy/wrapper.py)
 executes only the binary baked into the image. Both normally keep one
 `modal_runner --serve` child alive and exchange one line per request and reply.
-A broken pipe or empty reply can trigger a second execution in a fresh process.
-Make writes idempotent.
+A broken pipe or end of stream can trigger a second execution in a fresh process.
+Make writes idempotent. A malformed reply, including a blank line, fails the
+call. The adapter discards the child and starts a fresh one on the next call.
 
 The [runner](../crates/modal-rust-runtime/src/lib.rs) looks up a registered
 function pointer and returns one JSON envelope per request. Use `eprintln!`
 for diagnostics. Standard output belongs to the protocol.
+
+On Unix, including Modal containers, this checkout's runner saves the reply
+pipe before invoking handlers. It redirects standard output from handlers
+and their subprocesses to standard error. Keep startup logs on standard
+error in [custom runners](../examples/own-runner-bin), including output
+before the runtime starts. Other platforms still require handlers to keep
+standard output clean.
+
+Rebuild the runner with the updated runtime and redeploy using the updated
+CLI. An older runner can emit a log line that looks exactly like a valid
+reply. The adapter alone cannot distinguish the two.
 
 | Error kind | Meaning |
 | --- | --- |
