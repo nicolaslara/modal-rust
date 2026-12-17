@@ -308,6 +308,47 @@ async fn queue_get_many_caps_at_n() {
 
 // ------------------------------------------- python3 interop (gated) ----
 
+#[tokio::test]
+async fn large_dict_keys_match_python_in_both_directions() {
+    if Command::new("python3").arg("--version").output().is_err() {
+        eprintln!("python3 not found, skipping large key interop test");
+        return;
+    }
+    let mock = MockModal::start().await.unwrap();
+    let dict = Dict::from_name_at("large-keys", mock.url()).await.unwrap();
+    for (letter, count) in [
+        ("a", 65_535),
+        ("a", 65_536),
+        ("é", 32_767),
+        ("é", 32_768),
+        ("é", 32_769),
+    ] {
+        let key = letter.repeat(count);
+        let python = Command::new("python3")
+            .args([
+                "-c",
+                "import pickle,sys; sys.stdout.buffer.write(pickle.dumps(sys.argv[1] * int(sys.argv[2]), protocol=4))",
+                letter,
+                &count.to_string(),
+            ])
+            .output()
+            .unwrap();
+        assert!(python.status.success());
+        let raw_key = &python.stdout;
+        let first = modal_rust::sdk::pickle::encode_value(&7_i64).unwrap();
+        dict.put_raw(raw_key, &first).await.unwrap();
+        assert_eq!(dict.get::<i64>(&key).await.unwrap(), Some(7));
+        assert!(dict.contains(&key).await.unwrap());
+        assert!(!dict.put_if_absent(&key, &8_i64).await.unwrap());
+
+        dict.update([(&key, 9_i64)]).await.unwrap();
+        let second = modal_rust::sdk::pickle::encode_value(&9_i64).unwrap();
+        assert_eq!(dict.get_raw(raw_key).await.unwrap(), Some(second));
+        assert_eq!(dict.pop::<i64>(&key).await.unwrap(), Some(9));
+        assert_eq!(dict.len().await.unwrap(), 0);
+    }
+}
+
 /// END-TO-END Python interop through the facade + mock: python3 pickles a
 /// value, it rides `put_raw` into the store, and the TYPED `get`/`get` decode
 /// it; a Rust-written value's stored bytes unpickle in python3. Skips cleanly

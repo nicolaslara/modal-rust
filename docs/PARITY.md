@@ -198,6 +198,9 @@ See [storage operations](reference.md#storage-and-credentials).
 
 Dict and Queue support [Python-compatible plain data](../crates/modal-rust-sdk/src/pickle.rs).
 Arbitrary pickled Python objects are outside that contract.
+Dict matches Python's protocol 4 key encoding across the 65,536 UTF-8 byte
+boundary. If older Rust clients wrote keys that large, follow the
+[large key migration example](../examples/dict-kv#upgrading-large-keys).
 
 ## Priorities
 

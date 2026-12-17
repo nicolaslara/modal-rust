@@ -29,6 +29,7 @@ use crate::error::{Error, Result};
 // CPython pickle opcodes used by the protocol-4 string-key encoder.
 const PROTO: u8 = 0x80;
 const FRAME: u8 = 0x95;
+const FRAME_SIZE_TARGET: usize = 64 * 1024;
 const SHORT_BINUNICODE: u8 = 0x8c; // utf-8 length <= 0xff (1-byte length)
 const BINUNICODE: u8 = 0x58; // 'X': 4-byte little-endian length
 const BINUNICODE8: u8 = 0x8d; // 8-byte little-endian length (proto 4)
@@ -37,11 +38,9 @@ const STOP: u8 = 0x2e;
 
 /// Encode a Dict key as **byte-exact CPython protocol-4 pickle** of the string.
 ///
-/// Matches `pickle.dumps(key, protocol=4)` byte-for-byte: `PROTO 4`, one
-/// `FRAME` covering the body, `SHORT_BINUNICODE`/`BINUNICODE`/`BINUNICODE8`
-/// (chosen by utf-8 byte length, exactly like CPython's `save_str`),
-/// `MEMOIZE`, `STOP`. Deterministic for `str`, so Rust-written keys are
-/// loadable from Python and vice versa (the server compares raw key bytes).
+/// CPython's `pickle.dumps(key, protocol=4)` omits the `FRAME` header for
+/// strings of 65,536 UTF-8 bytes or more. Modal compares raw key bytes, so
+/// changing the framing changes the key even when the decoded strings match.
 pub fn encode_str_key(key: &str) -> Vec<u8> {
     let utf8 = key.as_bytes();
 
@@ -62,13 +61,14 @@ pub fn encode_str_key(key: &str) -> Vec<u8> {
     body.push(MEMOIZE);
     body.push(STOP);
 
-    // PROTO 4 header + a single FRAME spanning the whole body (CPython's framer
-    // always commits one frame at end_framing, even for tiny pickles).
     let mut out: Vec<u8> = Vec::with_capacity(body.len() + 11);
     out.push(PROTO);
     out.push(4);
-    out.push(FRAME);
-    out.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    // CPython compares the payload length before adding the opcode and size.
+    if utf8.len() < FRAME_SIZE_TARGET {
+        out.push(FRAME);
+        out.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    }
     out.extend_from_slice(&body);
     out
 }
@@ -202,6 +202,25 @@ mod tests {
                 0x00, 0x00, 0x62
             ]
         );
+    }
+
+    #[test]
+    fn large_keys_use_cpython_framing_at_the_utf8_byte_boundary() {
+        // Prefixes from pickle.dumps(key, protocol=4) on CPython 3.12.
+        let small = encode_str_key(&"a".repeat(65_535));
+        assert_eq!(
+            &small[..16],
+            [0x80, 4, 0x95, 6, 0, 1, 0, 0, 0, 0, 0, 0x58, 0xff, 0xff, 0, 0]
+        );
+        assert_eq!(small.len(), 65_553);
+
+        for key in ["a".repeat(65_536), "é".repeat(32_768)] {
+            let got = encode_str_key(&key);
+            assert_eq!(&got[..7], [0x80, 4, 0x58, 0, 0, 1, 0]);
+            assert_eq!(got.len(), 65_545);
+            assert!(&got[7..got.len() - 2] == key.as_bytes());
+            assert_eq!(&got[got.len() - 2..], [0x94, 0x2e]);
+        }
     }
 
     // ---- value codec round-trips ----
