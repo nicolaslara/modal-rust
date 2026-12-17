@@ -69,45 +69,49 @@ pub(crate) const DEPLOY_CALL_DEADLINE: Duration = Duration::from_secs(600);
 /// exceptions. The facade restores the envelope for [`crate::remote::parse_envelope`].
 pub(crate) const DEPLOY_WRAPPER_SRC: &str = include_str!("deploy/wrapper.py");
 
-/// Web endpoints §4: the GENERATED per-endpoint adapter suffix appended to
-/// [`DEPLOY_WRAPPER_SRC`] at deploy-bake time — one module-level
-/// `web_<sanitized> = _make_web_handler("<entrypoint>")` line per endpoint
-/// entrypoint, so the deployed endpoint function's `implementation_name`
-/// ([`crate::remote::web_endpoint_attr`], `web_<sanitized>`) resolves a REAL
-/// module attribute in-container. Pure (no I/O); empty input ⇒ empty suffix.
+/// Encode validated object tags for the shared Python module. Escape underscores
+/// first so a literal escape sequence such as `_d` stays distinct from a dot.
+fn encoded_tag(entrypoint: &str) -> String {
+    entrypoint
+        .replace('_', "_u")
+        .replace('-', "_h")
+        .replace('.', "_d")
+}
+
+// Separate prefixes keep every adapter kind in its own namespace.
+pub(crate) fn web_endpoint_attr(entrypoint: &str) -> String {
+    format!("web_{}", encoded_tag(entrypoint))
+}
+
+pub(crate) fn web_server_attr(entrypoint: &str) -> String {
+    format!("server_{}", encoded_tag(entrypoint))
+}
+
+pub(crate) fn scheduled_attr(entrypoint: &str) -> String {
+    format!("scheduled_{}", encoded_tag(entrypoint))
+}
+
+/// The Python attribute identifies the adapter. The factory uses the original
+/// entrypoint to dispatch a request to the Rust handler.
 pub(crate) fn web_adapter_suffix(endpoint_entrypoints: &[&str]) -> String {
     endpoint_entrypoints
         .iter()
         .map(|ep| {
-            let attr = crate::remote::web_endpoint_attr(ep);
+            let attr = web_endpoint_attr(ep);
             format!("{attr} = _make_web_handler(\"{ep}\")\n")
         })
         .collect()
 }
 
-/// Web server §5: the GENERATED per-web-server launcher suffix — one module-level
-/// `web_server_<sanitized> = _make_web_server_handler(<port>, "<entrypoint>")` line per
-/// `#[web_server]` entrypoint, so the deployed function's `implementation_name`
-/// ([`crate::remote::web_server_attr`]) resolves a REAL module attribute that LAUNCHES
-/// the server on container start. Pure (no I/O); empty input ⇒ empty suffix.
+/// Bind the server port and original entrypoint at container startup.
 pub(crate) fn web_server_adapter_suffix(web_servers: &[(&str, u16)]) -> String {
     web_servers
         .iter()
         .map(|(ep, port)| {
-            let attr = crate::remote::web_server_attr(ep);
+            let attr = web_server_attr(ep);
             format!("{attr} = _make_web_server_handler({port}, \"{ep}\")\n")
         })
         .collect()
-}
-
-/// Dots, hyphens and underscores are distinct object tags. Preserve that
-/// distinction when encoding a validated tag as a Python identifier.
-pub(crate) fn scheduled_attr(entrypoint: &str) -> String {
-    let encoded = entrypoint
-        .replace('_', "_u")
-        .replace('-', "_h")
-        .replace('.', "_d");
-    format!("scheduled_{encoded}")
 }
 
 /// Generate only the adapters needed by this deployment.
@@ -636,7 +640,7 @@ mod tests {
     fn deploy_wrapper_src_has_web_handler_factory() {
         let src = DEPLOY_WRAPPER_SRC;
         // The per-endpoint adapter FACTORY (web endpoints §4): the deploy bake appends
-        // generated `web_<sanitized> = _make_web_handler("<ep>")` lines that call it.
+        // generated `web_<encoded> = _make_web_handler("<ep>")` lines that call it.
         let def_at = src
             .find("def _make_web_handler(entrypoint):")
             .expect("the web-handler factory must be defined");
@@ -690,19 +694,24 @@ mod tests {
     }
 
     #[test]
+    fn adapter_attributes_distinguish_escapes_from_literal_text() {
+        assert_eq!(encoded_tag("api.v1-v2_v3"), "api_dv1_hv2_uv3");
+        assert_eq!(encoded_tag("api_dv1_hv2_uv3"), "api_udv1_uhv2_uuv3");
+        assert_ne!(web_endpoint_attr("server_x"), web_server_attr("ux"));
+    }
+
+    #[test]
     fn web_adapter_suffix_generates_one_line_per_endpoint() {
         // The pure suffix builder (web endpoints §4): one module-level
-        // `web_<sanitized> = _make_web_handler("<entrypoint>")` line per endpoint.
+        // `web_<encoded> = _make_web_handler("<entrypoint>")` line per endpoint.
         assert_eq!(
             web_adapter_suffix(&["add"]),
             "web_add = _make_web_handler(\"add\")\n"
         );
-        // The attr sanitizes dots/dashes to `_` (a valid Python identifier) while the
-        // factory arg keeps the RAW entrypoint name (the handler dispatch key).
         assert_eq!(
             web_adapter_suffix(&["predict", "my-fn.v2"]),
             "web_predict = _make_web_handler(\"predict\")\n\
-             web_my_fn_v2 = _make_web_handler(\"my-fn.v2\")\n"
+             web_my_hfn_dv2 = _make_web_handler(\"my-fn.v2\")\n"
         );
         assert_eq!(web_adapter_suffix(&[]), "", "no endpoints ⇒ empty suffix");
     }
@@ -710,17 +719,15 @@ mod tests {
     #[test]
     fn web_server_adapter_suffix_generates_one_launcher_line_per_web_server() {
         // Web server §5: one module-level
-        // `web_server_<sanitized> = _make_web_server_handler(<port>, "<entrypoint>")`
+        // `server_<encoded> = _make_web_server_handler(<port>, "<entrypoint>")`
         // launcher line per `#[web_server]` entrypoint.
         assert_eq!(
             web_server_adapter_suffix(&[("serve", 3000)]),
-            "web_server_serve = _make_web_server_handler(3000, \"serve\")\n"
+            "server_serve = _make_web_server_handler(3000, \"serve\")\n"
         );
-        // The attr sanitizes dots/dashes to `_` (a valid Python identifier) while the
-        // factory arg keeps the RAW entrypoint name (the launcher dispatch key).
         assert_eq!(
             web_server_adapter_suffix(&[("api.v2", 8080)]),
-            "web_server_api_v2 = _make_web_server_handler(8080, \"api.v2\")\n"
+            "server_api_dv2 = _make_web_server_handler(8080, \"api.v2\")\n"
         );
         assert_eq!(
             web_server_adapter_suffix(&[]),
@@ -753,7 +760,7 @@ mod tests {
     #[test]
     fn baked_deploy_wrapper_src_appends_web_server_launcher_after_the_static_source() {
         // Web server §5: a `#[web_server]` entrypoint appends its launcher line after the
-        // static source (the FILE-mode `implementation_name` = `web_server_<sanitized>`).
+        // static source (the FILE-mode `implementation_name` = `server_<encoded>`).
         let src = baked_deploy_wrapper_src(&[], &[("serve", 3000)], &[]);
         assert!(
             src.starts_with(DEPLOY_WRAPPER_SRC),
@@ -761,7 +768,7 @@ mod tests {
         );
         assert_eq!(
             &src[DEPLOY_WRAPPER_SRC.len()..],
-            "\nweb_server_serve = _make_web_server_handler(3000, \"serve\")\n",
+            "\nserver_serve = _make_web_server_handler(3000, \"serve\")\n",
             "the generated web_server launcher line rides after a separating newline"
         );
     }

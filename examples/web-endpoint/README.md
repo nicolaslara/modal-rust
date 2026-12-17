@@ -51,6 +51,20 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 `method` is **required** — one of `"GET" | "POST" | "PUT" | "DELETE" | "PATCH"` (a
 missing or invalid method is a compile error, never a live-deploy surprise).
 
+## Entrypoint names
+
+The deployed function keeps its Rust name, `summarize`. If you supply a
+manifest with multiple web handlers, names must be nonempty and contain
+only ASCII letters, digits, dots, hyphens or underscores. The client keeps
+`api-v1`, `api.v1` and `api_v1` distinct. An endpoint named `server_x`
+can also share an app with a web server named `x`.
+
+Check [manifest names](tests/manifest.rs) offline from the repository root.
+
+```bash
+cargo test -p web-endpoint --test manifest
+```
+
 ## Deploy and send a request
 
 **This creates a public endpoint.** To require credentials, configure
