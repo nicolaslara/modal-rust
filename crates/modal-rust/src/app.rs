@@ -492,34 +492,26 @@ impl App {
         &self,
         entrypoint: &str,
         input_json: String,
-    ) -> Result<String> {
+    ) -> Result<(String, std::time::Duration)> {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
-        let (function_id, _deadline) = self.resolve_function(handle, entrypoint).await?;
+        let (function_id, deadline) = self.resolve_function(handle, entrypoint).await?;
         let empty_kwargs: std::collections::HashMap<String, ()> = std::collections::HashMap::new();
         let mut client = handle.client.clone();
-        client
+        let call_id = client
             .spawn_cbor(&function_id, &(entrypoint, input_json), &empty_kwargs)
-            .await
-            .map_err(Into::into)
+            .await?;
+        Ok((call_id, deadline))
     }
 
-    /// Poll ONE output of a previously-spawned call by `function_call_id` + `index`,
-    /// returning the runner's one-line JSON envelope VERBATIM (the caller parses it,
-    /// exactly as `.remote()` does). The call id is self-describing, so no
-    /// `function_id`/config resolution is needed — but the deadline must still cover
-    /// the cold in-body `cargo build` the first spawned input pays, so it tracks the
-    /// path timeout + buffer.
+    /// The call handle supplies the wait budget resolved at spawn time.
     #[cfg(feature = "client")]
     pub(crate) async fn remote_get(
         &self,
         function_call_id: &str,
         index: i32,
-        timeout: Option<std::time::Duration>,
+        deadline: std::time::Duration,
     ) -> Result<String> {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
-        let deadline = timeout.unwrap_or_else(|| {
-            std::time::Duration::from_secs(handle.config.timeout_secs as u64 + 120)
-        });
         let mut client = handle.client.clone();
         client
             .get_by_call_cbor::<String>(function_call_id, index, deadline)
@@ -573,9 +565,9 @@ impl App {
         &self,
         entrypoint: &str,
         inputs_json: Vec<String>,
-    ) -> Result<String> {
+    ) -> Result<(String, std::time::Duration)> {
         let handle = self.remote.as_ref().ok_or_else(Error::not_connected)?;
-        let (function_id, _deadline) = self.resolve_function(handle, entrypoint).await?;
+        let (function_id, deadline) = self.resolve_function(handle, entrypoint).await?;
         // Same per-input args shape as `.remote()`/`.map()`: (entrypoint, json) with
         // empty kwargs, one per input.
         let inputs: Vec<MapInput<'_>> = inputs_json
@@ -584,7 +576,7 @@ impl App {
             .collect();
         let mut client = handle.client.clone();
         let (function_call_id, _n) = client.spawn_map_cbor(&function_id, &inputs).await?;
-        Ok(function_call_id)
+        Ok((function_call_id, deadline))
     }
 
     /// Run one entrypoint (the RUN path) and return the runner's one-line JSON

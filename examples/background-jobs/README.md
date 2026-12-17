@@ -5,6 +5,13 @@ immediately, do other work, then collect the result later with
 `.get(timeout)`. Teaches the async-job pattern — the difference from
 `.remote()`, which blocks until the result is ready.
 
+## Waiting for a result
+
+The [driver](src/bin/background_jobs.rs) calls `get(None)`. The job sets
+`timeout = 780`, so the caller waits up to 900 seconds, including the
+120-second buffer. Use `get(Some(duration))` to choose a shorter or longer
+wait. A local timeout leaves the job running.
+
 ## Run it
 
 ```bash
