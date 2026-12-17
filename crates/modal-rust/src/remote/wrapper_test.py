@@ -3,8 +3,10 @@ import importlib.util
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -52,8 +54,8 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(module.PACKAGE, "example-add")
         self.assertFalse(module.CACHE_ON)
         self.assertEqual(module.REMOTE_SRC, "/mounted-src")
-        self.assertEqual(module._ARCHIVE_ZSTD, "/cache/cache.tar.zst")
-        self.assertEqual(module._ARCHIVE_GZIP, "/cache/cache.tar.gz")
+        self.assertEqual(module._archive_paths("ctx"),
+                         ("/cache/ctx/cache.tar.zst", "/cache/ctx/cache.tar.gz"))
 
     def test_missing_config_env_errors_at_import(self):
         os.environ.pop(CONFIG_ENV, None)
@@ -268,84 +270,112 @@ class WrapperTests(unittest.TestCase):
         with mock.patch.dict(os.environ):
             os.environ.pop("MODAL_RUST_CACHE_TARGET", None)
             with mock.patch.object(module, "_pack_one", lambda a, f, dirs: calls.append(dirs)):
-                module._pack_cache()
+                module._pack_cache("ctx")
         self.assertEqual(calls, [["cargo", "target"]])
 
-    def test_source_key_is_content_addressed_and_package_scoped(self):
-        import tempfile
 
-        src = tempfile.mkdtemp(prefix="wrapper-src-")
-        with open(os.path.join(src, "lib.rs"), "w") as f:
-            f.write("fn a() {}")
-        module = load_wrapper(
-            {
-                "package": "pkg-a",
-                "cache": True,
-                "remote_src": src,
-                "cache_mount": "/cache",
-                "cache_archive_name": "cache.tar.zst",
-            }
+
+class BuildCacheTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name)
+        self.src = self.root / "src"
+        self.src.mkdir()
+        (self.src / "Cargo.lock").write_text("version = 3\n")
+        (self.src / "runner.rs").write_text("fn main() {}")
+        self.cache = self.root / "cache"
+        self.cache.mkdir()
+        self.config = dict(package="pkg-a", cache=True,
+                           remote_src=str(self.src), cache_mount=str(self.cache))
+        self.module = load_wrapper(self.config)
+        self.env = {"MODAL_IMAGE_ID": "im-test", "RUSTFLAGS": "--cfg one"}
+
+    def test_keys_scope_runner_and_archive_to_build_context(self):
+        module = self.module
+        with mock.patch.object(module, "_toolchain", return_value=["rustc A", "cargo A"]) as probe:
+            keys = module._cache_keys(self.env)
+            self.assertIsNotNone(keys)
+            self.assertEqual(keys, module._cache_keys(dict(reversed(list(self.env.items())))))
+            self.assertEqual(keys, module._cache_keys(dict(self.env, MODAL_TASK_ID="ta-b")))
+            for k, v in [
+                ("MODAL_IMAGE_ID", "im-another"), ("RUSTFLAGS", "--cfg two"),
+                ("CARGO_BUILD_TARGET", "aarch64-unknown-linux-gnu"),
+                ("CARGO_ENCODED_RUSTFLAGS", "-Clto"), ("CARGO_FEATURE_GPU", "1"),
+                ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s"),
+            ]:
+                with self.subTest(k=k):
+                    context, runner = module._cache_keys({**self.env, k: v})
+                    self.assertNotEqual(context, keys[0])
+                    self.assertNotEqual(runner, keys[1])
+            with mock.patch.object(module, "PACKAGE", "pkg-b"):
+                self.assertNotEqual(keys[1], module._cache_keys(self.env)[1])
+            with mock.patch.object(module, "_build_command",
+                                   return_value=module._build_command() + ["--features", "gpu"]):
+                self.assertNotEqual(keys[1], module._cache_keys(self.env)[1])
+            probe.return_value = ["rustc B", "cargo A"]
+            self.assertNotEqual(keys[1], module._cache_keys(self.env)[1])
+
+    def test_runner_key_covers_mounted_tree_and_file_boundaries(self):
+        module = self.module
+        with mock.patch.object(module, "_toolchain", return_value=[]):
+            context, runner = module._cache_keys(self.env)
+            for name in ("runner.rs", "Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
+                (self.src / name).write_text("new input")
+                next_context, next_runner = module._cache_keys(self.env)
+                self.assertEqual(context, next_context)
+                self.assertNotEqual(runner, next_runner)
+                runner = next_runner
+            # Both trees concatenate to the same bytes without path framing.
+            (self.src / "a").write_text("bc")
+            before = module._cache_keys(self.env)
+            (self.src / "a").unlink()
+            (self.src / "ab").write_text("c")
+            self.assertNotEqual(before[1], module._cache_keys(self.env)[1])
+
+    def test_unknown_inputs_bypass_persistent_cache(self):
+        module = self.module
+        self.assertIsNone(module._cache_keys({}))
+        with mock.patch.object(module, "_toolchain", side_effect=OSError):
+            self.assertIsNone(module._cache_keys(self.env))
+        with mock.patch.object(module, "_toolchain", return_value=[]), \
+                mock.patch("builtins.open", side_effect=PermissionError):
+            self.assertIsNone(module._cache_keys(self.env))
+        (self.src / "Cargo.lock").unlink()
+        with mock.patch.object(module, "_try_cached_runner") as hit, \
+                mock.patch.object(module, "_unpack_cache") as unpack, \
+                mock.patch.object(module, "_pack_cache") as pack, \
+                mock.patch.object(module, "_store_cached_runner") as store, \
+                mock.patch.object(module.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    module._build_command(), 0, "", "")) as build:
+            module._build(self.env)
+            build.assert_called_once()
+            for operation in (hit, unpack, pack, store):
+                operation.assert_not_called()
+
+    def test_fresh_container_rebuilds_after_rustflags_change(self):
+        (self.src / "Cargo.toml").write_text(
+            '[workspace]\n[package]\nname = "pkg-a"\nversion = "0.1.0"\n'
+            'edition = "2021"\n[[bin]]\nname = "modal_runner"\npath = "runner.rs"\n'
         )
-        k1 = module._source_key()
-        self.assertEqual(k1, module._source_key(), "key must be deterministic")
-        # Content change changes the key.
-        with open(os.path.join(src, "lib.rs"), "w") as f:
-            f.write("fn b() {}")
-        self.assertNotEqual(k1, module._source_key())
-        # Same source, different package: different key (one shared workspace
-        # upload can build two different -p targets).
-        module_b = load_wrapper(
-            {
-                "package": "pkg-b",
-                "cache": True,
-                "remote_src": src,
-                "cache_mount": "/cache",
-                "cache_archive_name": "cache.tar.zst",
-            }
+        (self.src / "runner.rs").write_text(
+            'fn main() { println!("{}", if cfg!(one) { "one" } else { "two" }); }'
         )
-        self.assertNotEqual(module.PACKAGE, module_b.PACKAGE)
-        self.assertNotEqual(module._source_key(), module_b._source_key())
-
-    def test_runner_binary_cache_roundtrip_and_hit_skips_build(self):
-        import tempfile
-
-        src = tempfile.mkdtemp(prefix="wrapper-src-")
-        with open(os.path.join(src, "lib.rs"), "w") as f:
-            f.write("fn a() {}")
-        cache = tempfile.mkdtemp(prefix="wrapper-cache-")
-        module = load_wrapper(
-            {
-                "package": "pkg-a",
-                "cache": True,
-                "remote_src": src,
-                "cache_mount": cache,
-                "cache_archive_name": "cache.tar.zst",
-            }
-        )
-        tmp = tempfile.mkdtemp(prefix="wrapper-tmp-")
-        runner = os.path.join(tmp, "modal_runner")
-        marker = os.path.join(tmp, ".built")
-        with mock.patch.object(module, "_RUNNER", runner), mock.patch.object(
-            module, "_MARKER", marker
-        ):
-            key = module._source_key()
-            # Miss: nothing stored yet.
-            self.assertFalse(module._try_cached_runner(key))
-            # Store, then a fresh "container" (no marker, no /tmp runner) hits.
-            with open(runner, "wb") as f:
-                f.write(b"\x7fELF fake-runner-bytes")
-            module._store_cached_runner(key)
-            os.remove(runner)
-            self.assertTrue(module._try_cached_runner(key))
-            with open(runner, "rb") as f:
-                self.assertEqual(f.read(), b"\x7fELF fake-runner-bytes")
-            # The full _build flow on the hit path: NO cargo run at all.
-            def boom(*a, **k):
-                raise AssertionError("cargo must not run on a runner-cache hit")
-
-            with mock.patch.object(module.subprocess, "run", boom):
-                module._build(dict(os.environ))
-            self.assertTrue(os.path.exists(marker))
+        env = dict(os.environ, MODAL_IMAGE_ID="im-test", CARGO_NET_OFFLINE="true",
+                   CARGO_HOME=str(self.root / "cargo"))
+        env.pop("CARGO_ENCODED_RUSTFLAGS", None)
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=self.src, env=env, check=True)
+        for i, flag in enumerate(("one", "one", "two")):
+            module = load_wrapper(self.config)
+            target = self.root / "target"
+            module._RUNNER = str(target / "release" / "modal_runner")
+            env.update(CARGO_TARGET_DIR=str(target), RUSTFLAGS=f"--check-cfg=cfg(one) --cfg {flag}")
+            with mock.patch.object(module, "_pack_cache"), \
+                    mock.patch.object(module, "_unpack_cache", return_value="COLD") as unpack:
+                module._build(env)
+                self.assertEqual(unpack.call_count, 0 if i == 1 else 1)
+            self.assertEqual(subprocess.check_output([module._RUNNER], text=True).strip(), flag)
+            shutil.rmtree(target)
 
 
 if __name__ == "__main__":

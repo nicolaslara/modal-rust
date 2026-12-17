@@ -67,7 +67,7 @@ The input keys match the argument names. The CLI writes the result to standard o
 | Goal | CLI or Rust | Where compilation happens |
 | --- | --- | --- |
 | Test a handler | `.local()` | Cargo builds locally. The handler runs in your process. |
-| Try a source change | `run` or `.remote()` | An ephemeral Modal Function builds the runner on a cache miss. |
+| Try a source change | `run` or `.remote()` | An ephemeral Modal Function builds the runner on a [cache miss](docs/reference.md#run-build-cache). |
 | Publish a version | `deploy` or `App::deploy_with` | The image build compiles the runner for a persistent app. |
 | Invoke that version | `call` or `App::call` | The container executes `/app/modal_runner`. No source upload or Cargo build. |
 

@@ -78,7 +78,7 @@
     <div class="lane">
       <h4>Modal container — RUN <span class="small">(linux)</span></h4>
       <ul>
-        <li>Wrapper checks the <b>runner-binary cache</b> (volume, keyed on source hash + package): hit ⇒ <span class="ok">no cargo at all</span>.</li>
+        <li>Wrapper checks the <b>runner-binary cache</b> on the volume. A matching <a href="reference.md#run-build-cache">source tree and build configuration</a> <span class="ok">skips cargo build</span>.</li>
         <li>Miss ⇒ unpack cache archive (registry + RELEASE <code>target/</code>), <code>cargo build --release</code> incrementally, store the new binary, re-pack only if something compiled.</li>
         <li class="ok">Cache archive is container-built; never leaves Modal.</li>
       </ul>

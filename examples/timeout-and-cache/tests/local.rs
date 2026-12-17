@@ -3,26 +3,28 @@
 //! genuinely folds `0..iterations` into a checksum. `.local()` round-trips the user
 //! structs through the macro-inferred wire I/O without any Modal in the loop.
 //!
-//! We assert the real output PROPERTIES (not a fixed echoed value): the empty fold is
-//! zero, the fold is deterministic (same input -> same output), and a longer run
-//! produces a different checksum, so the work is observable and not elided.
+//! Check the documented checksum and the behavior of empty and longer folds.
 
 use example_timeout_and_cache::{Done, Job};
 use modal_rust::App;
 
 #[test]
-fn spin_runs_the_real_fold_via_local() {
+fn spin_matches_the_readme_via_local() {
     let app = App::local();
     let done: Done = app
         .function("spin")
-        .local(Job { iterations: 1_000 })
+        .local(Job {
+            iterations: 100_000,
+        })
         .unwrap();
 
-    // The iterations echo the input...
-    assert_eq!(done.iterations, 1_000);
-    // ...and the checksum is the real fold, not a fixed constant or an echo.
-    assert_ne!(done.checksum, 0);
-    assert_ne!(done.checksum, 1_000);
+    assert_eq!(done.iterations, 100_000);
+    assert_eq!(done.checksum, 17_291_338_106_501_482_928);
+    let readme = include_str!("../README.md");
+    assert!(readme.contains(&format!(
+        r#""iterations":{},"checksum":{}"#,
+        done.iterations, done.checksum
+    )));
 }
 
 #[test]

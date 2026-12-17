@@ -6,10 +6,9 @@
 //! - `timeout = 1800` — the per-function timeout in SECONDS. The facade rides it into
 //!   the `FunctionCreate` manifest as `timeout_secs`, so Modal kills a call that runs
 //!   past 1800s (30 min) instead of letting it hang forever.
-//! - `cache = true` — turn ON the cargo BUILD cache (it is also on by default on the
-//!   RUN path). With it on, the facade resolves the shared `modal-rust-cargo-cache`
-//!   Volume and mounts it at `/cache`, so a repeat RUN reuses the cargo registry +
-//!   `target/` instead of recompiling every dependency from scratch.
+//! - `cache = true` allows a fresh container to reuse a runner when the mounted
+//!   source, lockfile, image, toolchain and compiler settings match. Source edits
+//!   can still reuse a compatible Cargo archive. Every call runs the fold.
 //!
 //! The decorator IS the config. The function body never names Modal, timeouts, or a
 //! cache — it is a plain Rust fn that runs a real deterministic fold (the workload

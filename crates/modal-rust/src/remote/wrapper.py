@@ -19,13 +19,12 @@ _DEFAULT_REMOTE_SRC = "/src"
 _DEFAULT_CACHE_MOUNT = "/cache"
 _DEFAULT_CACHE_ARCHIVE_NAME = "cache.tar.zst"
 _RUNNER = "/tmp/target/release/modal_runner"
-_MARKER = "/tmp/.modal_rust_built"
 _BUILT = False
 
 # ONE persistent `modal_runner --serve` child per warm container (cls-design.md §2.1,
 # Option 2a). Built lazily on the first call and reused for every later call so a Rust
 # `OnceLock` singleton (an entered `Cls` struct) survives across calls — `#[enter]`
-# runs ONCE per warm container. Module-global, exactly like `_BUILT`/`_MARKER`. This is
+# runs ONCE per warm container. Module-global, exactly like `_BUILT`. This is
 # ADDITIVE: the per-call `(entrypoint, input_json) -> envelope` contract is unchanged
 # (serve just frames the same request + the SAME one-line envelope over a pipe), and
 # the cold one-shot fallback (`_run_one_shot`) stays byte-identical to before.
@@ -73,8 +72,8 @@ def _load_config():
     }
 
 
-def _archive_paths(cache_mount, archive_name):
-    archive_zstd = f"{cache_mount}/{archive_name}"
+def _archive_paths(context):
+    archive_zstd = f"{_CONFIG['cache_mount']}/{context}/{_CONFIG['cache_archive_name']}"
     if archive_zstd.endswith(".zst"):
         archive_gzip = archive_zstd[: -len(".zst")] + ".gz"
     else:
@@ -86,9 +85,6 @@ _CONFIG = _load_config()
 PACKAGE = _CONFIG["package"]
 CACHE_ON = _CONFIG["cache"]
 REMOTE_SRC = _CONFIG["remote_src"]
-_ARCHIVE_ZSTD, _ARCHIVE_GZIP = _archive_paths(
-    _CONFIG["cache_mount"], _CONFIG["cache_archive_name"]
-)
 
 
 def _cache_target_on():
@@ -105,37 +101,63 @@ def _cache_target_on():
     )
 
 
-def _existing_archive():
-    # Prefer an archive that already exists (keeps cold/warm consistent in a volume).
-    if os.path.exists(_ARCHIVE_ZSTD):
-        return _ARCHIVE_ZSTD
-    if os.path.exists(_ARCHIVE_GZIP):
-        return _ARCHIVE_GZIP
-    return None
+def _build_command():
+    return ["cargo", "build", "--release", "-p", PACKAGE, "--bin", "modal_runner"]
 
 
-def _source_key():
-    # Content-address THIS build's inputs: sha256 over every uploaded source file's
-    # (path, content-hash), sorted, plus the cargo package name (two packages can
-    # share one workspace upload). Sub-second even for large crates, and it needs
-    # NO local→container protocol change — the mounted /src IS the build input.
-    h = hashlib.sha256()
-    h.update(PACKAGE.encode())
-    for root, dirs, files in os.walk(REMOTE_SRC):
-        dirs.sort()
-        for name in sorted(files):
-            path = os.path.join(root, name)
-            rel = os.path.relpath(path, REMOTE_SRC)
-            h.update(rel.encode())
-            try:
+def _toolchain(env):
+    # Probe in the mount so rustup honors the project's rust-toolchain.toml.
+    versions = []
+    for tool in (env.get("RUSTC") or "rustc", "cargo"):
+        version = subprocess.check_output(
+            [tool, "-vV"], cwd=REMOTE_SRC, env=env, stderr=subprocess.DEVNULL, timeout=10
+        ).decode()
+        if not any(line.startswith("host: ") for line in version.splitlines()):
+            raise ValueError("missing toolchain host")
+        versions.append(version)
+    return versions
+
+
+def _walk_error(error):
+    # os.walk silently skips inaccessible subtrees by default.
+    raise error
+
+
+def _cache_keys(env):
+    # Share Cargo's incremental state across source edits within a build context.
+    # Only an exact match on the mounted tree can skip cargo build itself.
+    image = env.get("MODAL_IMAGE_ID")
+    if not image or not os.path.isfile(os.path.join(REMOTE_SRC, "Cargo.lock")):
+        return None
+    try:
+        flags = {k: v for k, v in env.items() if k.startswith((
+            "RUST", "CARGO_BUILD_", "CARGO_ENCODED_RUSTFLAGS", "CARGO_PROFILE_",
+            "CARGO_FEATURE_", "CARGO_TARGET_", "CC", "CXX", "CFLAGS", "AR",
+            "LDFLAGS", "PKG_CONFIG", "PATH",
+        ))}
+        inputs = ["run-v2", image, _toolchain(env), _build_command(), flags, _cache_target_on()]
+        context = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode())
+        runner = context.copy()
+        for root, dirs, files in os.walk(REMOTE_SRC, onerror=_walk_error):
+            dirs.sort()
+            if any(os.path.islink(os.path.join(root, d)) for d in dirs):
+                return None
+            for name in sorted(files):
+                path = os.path.join(root, name)
+                if os.path.islink(path) or not os.path.isfile(path):
+                    return None
+                # Fixed-width digests separate filenames, file data and adjacent files.
+                rel = os.path.relpath(path, REMOTE_SRC)
+                runner.update(hashlib.sha256(os.fsencode(rel)).digest())
+                content = hashlib.sha256()
                 with open(path, "rb") as f:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
-                        h.update(chunk)
-            except OSError:
-                # Unreadable file: fold the miss into the key rather than failing —
-                # worst case is a spurious cache miss (a rebuild), never a wrong hit.
-                h.update(b"<unreadable>")
-    return h.hexdigest()
+                        content.update(chunk)
+                runner.update(content.digest())
+        return context.hexdigest(), runner.hexdigest()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # A failed probe or read must neither select a binary nor expose build flags.
+        return None
 
 
 def _runner_cache_path(key):
@@ -143,10 +165,7 @@ def _runner_cache_path(key):
 
 
 def _try_cached_runner(key):
-    # The FAST path (runner-binary cache): if a binary built from EXACTLY this
-    # source key exists on the volume, copy it local and exec it — no archive
-    # unpack, no cargo, sub-second. Volumes may be mounted noexec, so always run
-    # the local copy.
+    # Volumes may be mounted noexec, so always run a local copy.
     cached = _runner_cache_path(key)
     if not os.path.exists(cached):
         return False
@@ -173,12 +192,10 @@ def _store_cached_runner(key):
         print(f"[cache] runner store failed (ignored): {e!r}", file=sys.stderr)
 
 
-def _unpack_cache():
+def _unpack_cache(context):
     # Restore warm CARGO_HOME (and optionally target/) onto /tmp before cargo runs.
     # A missing/corrupt archive is treated as cold; it only costs time.
-    if not CACHE_ON:
-        return "disabled"
-    archive = _existing_archive()
+    archive = next((p for p in _archive_paths(context) if os.path.exists(p)), None)
     if archive is None:
         return "COLD (no archive)"
     flag = "--zstd" if archive.endswith(".zst") else "-z"
@@ -196,6 +213,7 @@ def _unpack_cache():
 
 
 def _pack_one(archive, flag, dirs):
+    os.makedirs(os.path.dirname(archive), exist_ok=True)
     tmp = archive + ".tmp"
     try:
         subprocess.run(
@@ -212,11 +230,10 @@ def _pack_one(archive, flag, dirs):
     print(f"[cache] packed {archive}", file=sys.stderr)
 
 
-def _pack_cache():
+def _pack_cache(context):
     # Persist the enriched archive after the first cold build only. A failed pack
     # must never fail the call.
-    if not CACHE_ON:
-        return
+    archive_zstd, archive_gzip = _archive_paths(context)
     dirs = ["cargo"]
     if _cache_target_on():
         dirs.append("target")
@@ -226,15 +243,15 @@ def _pack_cache():
             # than gzip in both directions on a target/-bearing archive. On success,
             # remove a stale gzip archive left by a pre-zstd image so the volume
             # doesn't carry two diverging copies.
-            _pack_one(_ARCHIVE_ZSTD, "--zstd", dirs)
-            if os.path.exists(_ARCHIVE_GZIP):
-                os.remove(_ARCHIVE_GZIP)
+            _pack_one(archive_zstd, "--zstd", dirs)
+            if os.path.exists(archive_gzip):
+                os.remove(archive_gzip)
         except Exception as e:
             print(
                 f"[cache] zstd pack unavailable ({e!r}); falling back to gzip",
                 file=sys.stderr,
             )
-            _pack_one(_ARCHIVE_GZIP, "-z", dirs)
+            _pack_one(archive_gzip, "-z", dirs)
     except Exception as e:
         print(f"[cache] pack failed (ignored): {e!r}", file=sys.stderr)
 
@@ -261,26 +278,23 @@ def _build_dir():
 
 def _build(env):
     global _BUILT
-    if _BUILT or os.path.exists(_MARKER):
-        _BUILT = True
+    if _BUILT:
         print("[run] build cached (warm container); skipping cargo build", file=sys.stderr)
         return
-    # FAST PATH: a runner binary content-addressed to exactly this source +
-    # package may already be on the volume — exec it without unpacking the
-    # archive or running cargo at all (fresh-container warm path, sub-second).
-    key = None
-    if CACHE_ON:
-        key = _source_key()
+    keys = _cache_keys(env) if CACHE_ON else None
+    if keys:
+        context, key = keys
         if _try_cached_runner(key):
-            print(f"[cache] runner HIT runner-{key[:12]}… (no unpack, no cargo)", file=sys.stderr)
-            open(_MARKER, "w").close()
+            print(f"[cache] runner HIT runner-{key[:12]}… (no unpack, no build)", file=sys.stderr)
             _BUILT = True
             return
-    unpack_state = _unpack_cache()
+        unpack_state = _unpack_cache(context)
+    else:
+        unpack_state = "bypassed (unknown build inputs)" if CACHE_ON else "disabled"
     print(f"[cache] {unpack_state}", file=sys.stderr)
     build_dir = _build_dir()
     build = subprocess.run(
-        ["cargo", "build", "--release", "-p", PACKAGE, "--bin", "modal_runner"],
+        _build_command(),
         cwd=build_dir,
         env=env,
         capture_output=True,
@@ -295,17 +309,17 @@ def _build(env):
         raise RuntimeError(
             f"cargo build failed with exit code {build.returncode}; stderr tail:\n{tail}"
         )
-    open(_MARKER, "w").close()
     _BUILT = True
-    if key is not None:
-        _store_cached_runner(key)
+    if not keys:
+        return
+    _store_cached_runner(key)
     # Re-packing the archive costs tens of seconds for a large target/ — only pay
     # it when this build actually ENRICHED the cache: cargo compiled something, or
     # there was no archive to begin with. A WARM unpack + all-Fresh build changes
     # nothing worth persisting.
     compiled = "Compiling " in (build.stderr or "") or "Compiling " in (build.stdout or "")
     if compiled or unpack_state != "WARM":
-        _pack_cache()
+        _pack_cache(context)
     else:
         print("[cache] all Fresh on a WARM unpack; skipping re-pack", file=sys.stderr)
 

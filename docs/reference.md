@@ -255,6 +255,27 @@ exception payload surfaces as a client error.
 The CLI exits with 0 for a successful envelope and 1 for a failed envelope.
 Build, transport and credential failures may occur before any envelope exists.
 
+## Run build cache
+
+A fresh `run` container can reuse a compiled `modal_runner` from the
+`modal-rust-cargo-cache` volume. The wrapper checks the Modal image ID,
+Rust and Cargo versions and host triples, the build command (including the
+package and profile), and compiler settings such as `RUSTFLAGS`,
+`CARGO_BUILD_TARGET` and Cargo profile overrides. It also hashes each mounted
+file's path and contents, including the generated runner, manifests, feature
+defaults and `Cargo.lock`. A match skips `cargo build`. The function still
+executes for every call.
+
+Source edits can reuse a Cargo archive from the same build configuration.
+Different configurations use separate archives and consume additional volume
+space. An unavailable image ID, missing lockfile, failed version probe or
+unreadable source bypasses both caches. A warm process keeps its built runner.
+
+If a build script or `env!` reads other inputs, such as a mutable volume
+or a custom environment variable, set `#[function(cache = false)]`. The
+wrapper cannot infer every external input. See the
+[timeout and cache example](../examples/timeout-and-cache).
+
 ## Environment variables
 
 The [registry](../crates/modal-rust/src/env.rs) also lists internal and
