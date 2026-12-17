@@ -22,8 +22,8 @@
 //! Deferred (design doc §4): `QueueNextItems` (non-destructive iteration
 //! cursor), `QueueHeartbeat` (ephemeral lifecycle), `QueueGetById`/`QueueList`.
 //!
-//! Limits to surface in facade rustdoc: 100,000 partitions × 5,000 items;
-//! 1 MiB per item; `QueueLen` is `int32` on the wire (widened to `u64`).
+//! See [Queue limits](https://modal.com/docs/sdk/py/latest/Queue) for the
+//! maximum item and partition sizes.
 
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,10 @@ use crate::proto::api::{
 /// EXPLICIT default — `partition_ttl: int = 24 * 3600` (queue.py:549, pinned
 /// 2026-06-11) — so we must send the same explicit value, never 0.
 pub const DEFAULT_PARTITION_TTL_SECONDS: i32 = 24 * 3600;
+
+// The server removes these items before the client decodes the response.
+// Allow a full 64 MiB partition plus framing for up to 5,000 protobuf fields.
+const QUEUE_GET_MAX_RESPONSE_BYTES: usize = 65 * 1024 * 1024;
 
 /// Per-RPC cap on the server-side blocking `QueueGet` timeout, in seconds.
 /// Python: `request_timeout = 50.0  # We prevent longer ones in order to keep
@@ -202,8 +206,10 @@ impl ModalClient {
     ) -> Result<Vec<Vec<u8>>> {
         let req = build_queue_get_request(queue_id, n_values, timeout_secs, partition);
         let resp = self
-            .retry_rpc("queue_get", req, |mut stub, req| async move {
-                stub.queue_get(req).await
+            .retry_rpc("queue_get", req, |stub, req| async move {
+                stub.max_decoding_message_size(QUEUE_GET_MAX_RESPONSE_BYTES)
+                    .queue_get(req)
+                    .await
             })
             .await?;
         Ok(resp.values)

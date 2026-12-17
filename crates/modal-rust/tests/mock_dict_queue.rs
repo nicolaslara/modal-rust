@@ -168,6 +168,31 @@ async fn dict_wrong_type_get_is_codec_error() {
 
 // --------------------------------------------------------------- Queue ----
 
+#[tokio::test]
+async fn queue_large_batch_fits_one_destructive_read_per_partition() {
+    let mock = MockModal::start().await.unwrap();
+    let queue = Queue::from_name_at("large-batches", mock.url())
+        .await
+        .unwrap();
+    for q in [queue.clone(), queue.partition("jobs").unwrap()] {
+        // Each put fits tonic's default message limit. The combined reply exceeds it.
+        for marker in 0..5 {
+            q.put_raw(vec![vec![marker; 900 * 1024]]).await.unwrap();
+        }
+        let items = q.get_raw(5, Some(Duration::ZERO)).await.unwrap();
+        assert_eq!(items.len(), 5);
+        for (marker, item) in (0..5).zip(items) {
+            assert_eq!(item.len(), 900 * 1024);
+            assert!(item.iter().all(|&b| b == marker));
+        }
+        assert_eq!(q.len().await.unwrap(), 0);
+    }
+    let gets = mock.requests::<QueueGetRequest>();
+    assert_eq!(gets.len(), 2);
+    assert!(gets[0].partition_key.is_empty());
+    assert_eq!(gets[1].partition_key, b"jobs");
+}
+
 /// The core Queue surface: put / put_many / len / get_many / FIFO order /
 /// clear, with non-blocking polls (Some(ZERO)).
 #[tokio::test]

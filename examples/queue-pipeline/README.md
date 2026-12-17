@@ -75,6 +75,19 @@ Pickled **Python custom classes/functions do NOT interop**: reading one from
 Rust fails with a typed codec error — never a panic, never a silent `None`.
 `get_raw`/`put_raw` are the bring-your-own-codec escape hatch.
 
-Each partition holds up to 5,000 items, each up to 1 MiB. See the
-[storage reference](../../docs/reference.md#storage-and-credentials) for
-expiry and clearing rules.
+## Reading several items at once
+
+The [offline batch example](tests/mock_queue.rs) puts five 900 KiB strings
+in a named partition and reads all five in order with one `get_many` call.
+Run it from the repository root.
+
+```bash
+cargo test -p example-queue-pipeline --test mock_queue read_large_inputs_in_one_batch
+```
+
+`get_many` returns up to the number requested. It waits only for the first
+item if you specify a positive timeout. Each [Queue partition](https://modal.com/docs/sdk/py/latest/Queue)
+holds up to 5,000 items and 64 MiB total, with at most 1 MiB per serialized
+item. Budget memory for the encoded batch and decoded values. See the
+[storage reference](../../docs/reference.md#storage-and-credentials)
+for expiry and clearing rules.
