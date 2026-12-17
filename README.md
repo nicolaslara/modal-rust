@@ -82,6 +82,9 @@ In this checkout, [one connected `App`](docs/reference.md#rust-calls)
 can submit work while another call waits for a result. The published
 0.1.0-alpha.4 serializes calls through one app.
 
+[Mapped retries](docs/PARITY.md#retries-and-side-effects) wait independently.
+The client keeps collecting other results during each wait.
+
 ## Before deploying
 
 - **Use separate containers for parallel execution.** Each adapter handles

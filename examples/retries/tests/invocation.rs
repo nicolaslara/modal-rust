@@ -75,16 +75,24 @@ async fn exercise(resource: &str, failures: u32, mapped: bool, delegated: bool) 
             if poll.timeout == 0.0 && poll.clear_on_success {
                 return Ok(FunctionGetOutputsResponse::default());
             }
+            // The healthy input arrives on a separate page while the failed
+            // input waits for its retry. The server sees only running tokens.
+            if mapped && poll.last_entry_id == "1-0" {
+                return Ok(FunctionGetOutputsResponse {
+                    outputs: vec![output(handler, &control, 0, 0)],
+                    last_entry_id: "1-1".into(),
+                    ..Default::default()
+                });
+            }
             let attempt = count.fetch_add(1, Ordering::SeqCst);
             let mut outputs = vec![output(handler, &input, i32::from(mapped), attempt)];
             if mapped && attempt == 0 {
                 // A duplicate failed output must not spend another retry.
                 outputs.push(outputs[0].clone());
-                outputs.push(output(handler, &control, 0, 0));
             }
             Ok(FunctionGetOutputsResponse {
                 outputs,
-                last_entry_id: format!("{attempt}-0"),
+                last_entry_id: format!("{}-0", attempt + 1),
                 ..Default::default()
             })
         })
@@ -124,13 +132,16 @@ async fn exercise(resource: &str, failures: u32, mapped: bool, delegated: bool) 
 
     let retries = if delegated { failures.min(2) } else { 0 };
     let attempts = retries + 1;
+    let polls = mock.requests::<FunctionGetOutputsRequest>();
+    let control_page = mapped && retries > 0;
     assert_eq!(
-        mock.requests::<FunctionGetOutputsRequest>()
-            .iter()
-            .filter(|poll| poll.timeout > 0.0)
-            .count(),
-        attempts as usize
+        polls.iter().filter(|poll| poll.timeout > 0.0).count(),
+        attempts as usize + usize::from(control_page)
     );
+    if control_page {
+        assert_eq!(polls[1].input_jwts, ["in-0-jwt"]);
+        assert_eq!(polls[2].input_jwts, ["in-1-jwt-retried"]);
+    }
     let requests = mock.requests::<FunctionRetryInputsRequest>();
     assert_eq!(requests.len(), retries as usize);
     let original = if mapped {

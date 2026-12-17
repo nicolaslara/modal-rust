@@ -2,7 +2,9 @@
 //! control plane explicitly delegates retries to this client.
 
 use std::collections::BTreeMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use tokio::time::Instant;
 
 use super::input_retry::RetryDelays;
 use super::ResultState;
@@ -18,13 +20,13 @@ struct Input {
     token: String,
     attempt: u32,
     delays: RetryDelays,
+    retry_at: Option<Instant>,
 }
 
 #[derive(Default)]
 pub(super) struct MapRetries {
     call_token: String,
     active: BTreeMap<i32, Input>,
-    pending: BTreeMap<i32, Duration>,
 }
 
 impl MapRetries {
@@ -50,15 +52,12 @@ impl MapRetries {
                         token: String::new(),
                         attempt: 0,
                         delays: RetryDelays::new(policy),
+                        retry_at: None,
                     },
                 )
             })
             .collect();
-        Self {
-            call_token,
-            active,
-            pending: BTreeMap::new(),
-        }
+        Self { call_token, active }
     }
 
     pub(super) fn accept(&mut self, items: Vec<FunctionPutInputsResponseItem>) -> Result<()> {
@@ -77,7 +76,18 @@ impl MapRetries {
     }
 
     pub(super) fn waiting_tokens(&self) -> Vec<String> {
-        self.active.values().map(|i| i.token.clone()).collect()
+        self.active
+            .values()
+            .filter(|input| input.retry_at.is_none())
+            .map(|input| input.token.clone())
+            .collect()
+    }
+
+    pub(super) fn next_retry_at(&self) -> Option<Instant> {
+        self.active
+            .values()
+            .filter_map(|input| input.retry_at)
+            .min()
     }
 
     /// An attempt number identifies stale duplicate outputs. Infrastructure
@@ -95,7 +105,7 @@ impl MapRetries {
         let Some(input) = self.active.get_mut(&idx) else {
             return false;
         };
-        if attempt != input.attempt || self.pending.contains_key(&idx) {
+        if attempt != input.attempt || input.retry_at.is_some() {
             return false;
         }
         let delay = match state {
@@ -105,7 +115,7 @@ impl MapRetries {
             ResultState::Failure(_) => input.delays.next_delay(),
         };
         if let Some(delay) = delay.filter(|d| *d < remaining) {
-            self.pending.insert(idx, delay);
+            input.retry_at = Some(Instant::now() + delay);
             false
         } else {
             self.active.remove(&idx);
@@ -113,25 +123,22 @@ impl MapRetries {
         }
     }
 
-    pub(super) async fn send_pending(
+    pub(super) async fn send_due(
         &mut self,
         client: &ModalClient,
         started: Instant,
         deadline: Duration,
     ) -> Result<()> {
-        // Waits for this batch overlap. Send one input per RPC because
-        // retry replies contain only tokens, without explicit input indices.
-        let batch = Instant::now();
-        let mut pending: Vec<_> = std::mem::take(&mut self.pending).into_iter().collect();
-        pending.sort_unstable_by_key(|&(_, delay)| delay);
-        for (idx, delay) in pending {
-            if let Some(wait) = delay.checked_sub(batch.elapsed()) {
-                tokio::time::sleep(wait).await;
+        // A retry response contains only tokens, without input indices.
+        // Send one input per request to associate each replacement token.
+        for input in self.active.values_mut() {
+            if input.retry_at.is_none_or(|at| at > Instant::now()) {
+                continue;
             }
             if started.elapsed() >= deadline {
                 return Err(Error::deadline("map deadline elapsed before retry"));
             }
-            let input = self.active.get_mut(&idx).expect("pending input is active");
+            input.retry_at = None;
             input.attempt += 1;
             let req = FunctionRetryInputsRequest {
                 function_call_jwt: self.call_token.clone(),

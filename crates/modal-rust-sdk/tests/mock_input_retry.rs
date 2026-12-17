@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use modal_rust_sdk::{Error, ModalClient};
 use modal_rust_testkit::prelude::generic_result::{DataOneof, GenericStatus};
@@ -183,4 +184,139 @@ async fn the_client_does_not_retry_a_call_the_server_retries_itself() {
         assert!(poll.input_jwts.is_empty());
         assert_eq!((poll.start_idx, poll.end_idx), (None, None));
     }
+}
+
+fn map_output(idx: i32, status: GenericStatus, retry_count: u32) -> FunctionGetOutputsItem {
+    FunctionGetOutputsItem {
+        idx,
+        retry_count,
+        data_format: DataFormat::Cbor as i32,
+        result: Some(GenericResult {
+            status: status as i32,
+            exception: "transient failure".into(),
+            data_oneof: (status == GenericStatus::Success)
+                .then(|| DataOneof::Data(modal_rust_sdk::codec::encode(&idx).unwrap())),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+async fn recover_both_inputs(split: bool) {
+    use GenericStatus::{Failure, Success};
+    let mock = MockModal::builder()
+        .on_function_map(|_| Ok(map_response(true, 1)))
+        .on_function_get_outputs(move |poll| {
+            if poll.clear_on_success {
+                return Ok(FunctionGetOutputsResponse::default());
+            }
+            let (outputs, cursor) = match poll.last_entry_id.as_str() {
+                "0-0" if split => (vec![map_output(0, Failure, 0)], "1-0"),
+                "0-0" => (
+                    vec![map_output(0, Failure, 0), map_output(1, Failure, 0)],
+                    "2-0",
+                ),
+                "1-0" => (vec![map_output(1, Failure, 0)], "2-0"),
+                _ => {
+                    let mut successes = Vec::new();
+                    for idx in [1, 0] {
+                        if poll.input_jwts.contains(&format!("in-{idx}-jwt-retried")) {
+                            successes.push(map_output(idx, Success, 1));
+                        }
+                    }
+                    if successes.is_empty() {
+                        return Err(tonic::Status::failed_precondition(
+                            "polled only sleeping inputs",
+                        ));
+                    }
+                    (successes, "3-0")
+                }
+            };
+            Ok(FunctionGetOutputsResponse {
+                outputs,
+                last_entry_id: cursor.into(),
+                ..Default::default()
+            })
+        })
+        .start()
+        .await
+        .unwrap();
+    let mut client = ModalClient::from_config(mock.modal_config()).await.unwrap();
+    // Two one-second delays fit only if they overlap.
+    let values: Vec<i32> = client
+        .map_cbor("fu-1", &[(0, ()), (1, ())], Duration::from_millis(1600))
+        .await
+        .unwrap();
+    assert_eq!(values, [0, 1]);
+    assert_eq!(mock.took::<FunctionRetryInputsRequest>(), 2);
+    if split {
+        let polls = mock.requests::<FunctionGetOutputsRequest>();
+        assert_eq!(polls[1].input_jwts, ["in-1-jwt"]);
+    }
+}
+
+#[tokio::test]
+async fn simultaneous_failures_share_a_wait_even_on_separate_pages() {
+    tokio::join!(recover_both_inputs(false), recover_both_inputs(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn retry_wakes_a_stalled_poll_without_skipping_its_cursor() {
+    use GenericStatus::{Failure, Success};
+    let mock = MockModal::builder()
+        .on_function_map(|_| Ok(map_response(true, 1)))
+        .on_function_get_outputs(|poll| {
+            if poll.clear_on_success {
+                return Ok(FunctionGetOutputsResponse::default());
+            }
+            if poll.last_entry_id == "0-0" {
+                return Ok(FunctionGetOutputsResponse {
+                    outputs: vec![map_output(0, Failure, 0)],
+                    last_entry_id: "1-0".into(),
+                    ..Default::default()
+                });
+            }
+            if poll.input_jwts == ["in-1-jwt"] {
+                std::thread::sleep(Duration::from_millis(1500));
+                return Err(tonic::Status::failed_precondition("missed the retry timer"));
+            }
+            Ok(FunctionGetOutputsResponse {
+                // A late duplicate of the original failure must be ignored.
+                outputs: vec![
+                    map_output(0, Failure, 0),
+                    map_output(1, Success, 0),
+                    map_output(0, Success, 1),
+                ],
+                last_entry_id: "2-0".into(),
+                ..Default::default()
+            })
+        })
+        .start()
+        .await
+        .unwrap();
+    let mut client = ModalClient::from_config(mock.modal_config()).await.unwrap();
+    let values: Vec<i32> = client
+        .map_cbor("fu-1", &[(0, ()), (1, ())], Duration::from_secs(5))
+        .await
+        .unwrap();
+    assert_eq!(values, [0, 1]);
+    let polls = mock.requests::<FunctionGetOutputsRequest>();
+    assert_eq!(polls.len(), 4);
+    assert_eq!(polls[1].input_jwts, ["in-1-jwt"]);
+    assert_eq!(polls[2].input_jwts, ["in-0-jwt-retried", "in-1-jwt"]);
+    assert_eq!(polls[1].last_entry_id, polls[2].last_entry_id);
+    assert!(polls[3].clear_on_success);
+    assert_eq!(mock.took::<FunctionRetryInputsRequest>(), 1);
+}
+
+#[tokio::test]
+async fn map_returns_the_failure_when_backoff_cannot_fit() {
+    let mock = mock_with(true, 1, &[GenericStatus::Failure]).await;
+    let mut client = ModalClient::from_config(mock.modal_config()).await.unwrap();
+    let err = client
+        .map_cbor::<_, _, i32>("fu-1", &[(0, ())], Duration::from_millis(500))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("boom"), "{err}");
+    assert_eq!(mock.took::<FunctionRetryInputsRequest>(), 0);
 }

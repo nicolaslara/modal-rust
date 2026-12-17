@@ -14,7 +14,10 @@ cargo test -p example-retries
 The [manifest test](tests/manifest.rs) checks the policy. The
 [invocation tests](tests/invocation.rs) run the registered handler through
 a mock control plane. They compare the input bytes on every retry, check
-the attempt counts and inspect the final structured error.
+the attempt counts and inspect the final structured error. In the mapped
+case, the healthy input arrives on a separate page while the failed input
+waits for its retry. The client collects that result and retries only the
+failed input.
 
 | Call | `failures` | Expected outcome |
 | --- | --- | --- |
