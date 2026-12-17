@@ -40,3 +40,18 @@ The example prints the number of bytes downloaded. Use `read_file_into`
 with an asynchronous writer for a file too large to hold in memory.
 Run `cargo run -p example-volumes --example download -- --help` offline to
 check the command syntax.
+
+## Upload from the host
+
+Run the [upload example](examples/upload.rs) from the repository root.
+The first command prints usage offline. The second requires credentials
+and writes a new file to an existing V2 Volume. Pick a fresh destination.
+
+```bash
+cargo run -p example-volumes --example upload -- --help
+cargo run -p example-volumes --example upload -- my-vol README.md docs/readme.md
+```
+
+The example leaves overwrite disabled. The client omits signed storage
+URLs from block upload errors and retry logs. Treat those URLs as temporary
+credentials when debugging a transfer.

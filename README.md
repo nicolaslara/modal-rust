@@ -199,7 +199,7 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 | --- | --- |
 | Build my first app | [Getting started](docs/getting-started.md) |
 | Configure resources, images or caching | [Command and configuration reference](docs/reference.md) |
-| Download a Volume file, stream a Dict or partition a Queue | [Storage and credentials](docs/reference.md#storage-and-credentials) |
+| [Upload](examples/volumes#upload-from-the-host) or download a Volume file, stream a Dict or partition a Queue | [Storage and credentials](docs/reference.md#storage-and-credentials) |
 | Handle results as they arrive, with a limit on active calls | [Streaming maps in this checkout](docs/reference.md#streaming-maps) |
 | Run an isolated command | [Sandbox example](examples/sandbox-command) and [lifetime and output limits](docs/reference.md#sandboxes) |
 | Port a Python workload | [Python SDK comparison](docs/PARITY.md) and [shared test cases](examples/python-parity) |

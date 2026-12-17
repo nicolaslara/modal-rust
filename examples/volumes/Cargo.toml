@@ -18,7 +18,7 @@ serde = { version = "1", features = ["derive"] }
 anyhow = "1"
 
 [dev-dependencies]
-# The host-side download and manifest tests use the client. The mounted
+# The host-side transfers and manifest tests use the client. The mounted
 # function itself only accesses the filesystem.
 modal-rust = { path = "../../crates/modal-rust", features = ["client"] }
 tokio = { version = "1", features = ["macros", "rt"] }

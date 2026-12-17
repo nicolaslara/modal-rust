@@ -14,7 +14,7 @@ Run `modal-rust <command> --help` for flags and defaults.
 | `run NAME [--project DIR] --input JSON` | Resolve the named entrypoint, upload source and invoke an ephemeral Function. |
 | `deploy NAME [--project DIR] --app APP` | Check that `NAME` exists, then publish **every entrypoint in the manifest** as a separate Function with a shared image. |
 | `call NAME --app APP --input JSON` | Resolve the deployed Function and invoke the prebuilt runner. No project directory needed. |
-| `volume put VOLUME LOCAL [REMOTE] [--force]` | Upload a file or directory. Creates a missing Volume. Use `--force` to overwrite existing files. |
+| `volume put VOLUME LOCAL [REMOTE] [--force]` | Upload a file or directory. The CLI creates a missing Volume. The [Rust upload example](../examples/volumes#upload-from-the-host) requires an existing V2 Volume. Use `--force` to overwrite existing files. |
 
 `--project` defaults to the current directory. Point it at the **crate** in a
 workspace. `--app` defaults to `modal-rust-add-deploy`. Choose a distinct app
