@@ -39,3 +39,15 @@ The simulator stores counters in one process and clears them after a success.
 Use distinct resource names for independent calls. One-shot runners and
 replacement workers start with fresh counters. In production, keep durable
 state outside the worker and make [side effects safe to repeat](../../docs/PARITY.md#retries-and-side-effects).
+
+## Handler errors
+
+A failed fetch includes the resource and attempt number in `details`. Both
+`run` and `deploy` send these fields in a Modal exception so the input can
+be retried. Keep sensitive data out of both the message and the details.
+At 2 MiB including the exception tag, the adapter shortens the message and
+drops the details and backtrace. Handle missing details when logging failures.
+
+The [adapter tests](tests/handler_contract.rs) run both wrappers with Python 3
+and send the results through the Rust client using a mock. Run them offline
+with `cargo test -p example-retries --test handler_contract`.

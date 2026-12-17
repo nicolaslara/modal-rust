@@ -91,6 +91,7 @@ can submit work while another call waits for a result. The published
   runner can mistake printed output for a [reply](docs/reference.md#execution-model).
 - **Make writes safe to repeat.** [Retries](examples/retries) can run the
   same input again after a handler returns `Err`. A lost reply can also cause a replay.
+  Keep secrets out of [error messages and details](examples/retries#handler-errors).
 - **Size your inputs.** This checkout [uploads large arguments and downloads
   blob results](docs/reference.md#function-payloads). Payloads must fit in
   memory. The published 0.1.0-alpha.4 client requires inline payloads.
