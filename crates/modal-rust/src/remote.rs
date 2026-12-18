@@ -115,10 +115,9 @@ pub(crate) const REMOTE_TIMEOUT_SECS: u32 = 1800;
 /// no `#[function]` and no env override.
 pub(crate) const DEFAULT_PACKAGE: &str = "example-add";
 
-/// Stable in-container mount path for the cargo-cache V2 volume (P6). The single
-/// archive object lives at `{CACHE_MOUNT}/{CACHE_ARCHIVE_NAME}`.
+/// The wrapper stores one Cargo archive per build configuration on this volume.
 pub(crate) const CACHE_MOUNT: &str = "/cache";
-/// The single compressed archive object persisted on the cache volume (P6).
+/// Archive basename inside the wrapper's build context directory.
 pub(crate) const CACHE_ARCHIVE_NAME: &str = "cache.tar.zst";
 /// Deployment name of the persistent V2 cargo-cache volume (knowledge.md §C item 4).
 pub(crate) const CACHE_VOLUME_NAME: &str = "modal-rust-cargo-cache";
@@ -886,11 +885,8 @@ mod tests {
         assert_eq!(value["cache_mount"], CACHE_MOUNT);
         assert_eq!(value["cache_archive_name"], CACHE_ARCHIVE_NAME);
 
-        // The config's archive fields MUST match the Rust constants (guards against
-        // drift between the `/cache` mount + `cache.tar.zst` name and the Python
-        // wrapper's runtime archive path derivation).
-        let archive_path = format!("{CACHE_MOUNT}/{CACHE_ARCHIVE_NAME}");
-        assert_eq!(archive_path, "/cache/cache.tar.zst");
+        assert_eq!(CACHE_MOUNT, "/cache");
+        assert_eq!(CACHE_ARCHIVE_NAME, "cache.tar.zst");
     }
 
     #[test]

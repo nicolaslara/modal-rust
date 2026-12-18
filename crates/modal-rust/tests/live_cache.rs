@@ -1,26 +1,12 @@
-//! Live, best-effort P6 CARGO BUILD CACHE proof — cold-vs-warm on the RUN path.
+//! Live check for the run build cache. Compare two fresh ephemeral apps with
+//! the same mounted sources and build configuration. An empty cache should
+//! produce `[cache] COLD` and pack `/cache/<context>/cache.tar.zst`. After the
+//! volume commit a second app can report `[cache] runner HIT` or restore the
+//! matching archive (`[cache] WARM`) before calling Cargo.
 //!
-//! Drives the facade end-to-end against REAL Modal to prove the archive-as-single-
-//! object cargo cache (knowledge.md §C):
-//!
-//!   1. COLD: a `.remote()` run with cache ON resolves+attaches the V2 volume at
-//!      `/cache`, finds NO archive (`[cache] COLD (no archive)`), builds in-body,
-//!      then PACKS `/cache/cache.tar.zst` (`[cache] packed`) — committed via
-//!      `allow_background_commits` (NO hot-path reload).
-//!   2. WARM: a SECOND fresh ephemeral app (=> a fresh container, so warm-container
-//!      `_MARKER` reuse can't mask the test) finds + UNPACKS the archive
-//!      (`[cache] WARM`), so cargo sees a warm CARGO_HOME and the build is faster.
-//!   3. Both runs return the CORRECT result (`42`) — a cache miss only costs
-//!      time, NEVER changes the result.
-//!
-//! Client-side wall-clock of each `.remote()` round-trip is the headline timing
-//! signal (it includes the in-body build). The `[cache]` markers + the written
-//! archive object are inspected out-of-band via `modal volume ls` / `modal app
-//! logs` by the driver harness (not asserted here, since the wrapper's stderr is the
-//! REMOTE container's, surfaced in Modal logs).
-//!
-//! Reset the cache volume for a true cold run BEFORE this test:
-//!   `modal volume rm -r modal-rust-cargo-cache` (then the SDK recreates it).
+//! The tests assert the result (42). Inspect the container logs separately for
+//! cache behavior. Use an isolated environment with an empty volume to check
+//! the cold path.
 //!
 //! Gated behind BOTH the `live` cargo feature AND `#[ignore]`. Run with:
 //!
@@ -40,8 +26,7 @@ use modal_rust::{App, Error};
 
 /// COLD app: first run after a volume reset (no archive => packs one).
 const COLD_APP: &str = "modal-rust-live-cache-cold";
-/// WARM app: a SEPARATE ephemeral app => a fresh container that unpacks the archive
-/// the COLD run packed (so warm-container `_MARKER` reuse can't mask the win).
+/// Separate app to exercise persisted state in a fresh container.
 const WARM_APP: &str = "modal-rust-live-cache-warm";
 /// The cargo package the facade uploads and builds in the function body. `add` is
 /// registered by `example-add-macro`; the facade's default package ships no
@@ -106,9 +91,7 @@ async fn cache_cold_run_builds_and_packs() {
     println!("COLD_SECONDS={:.1}", elapsed.as_secs_f64());
 }
 
-/// WARM run (cache ON, archive present): a fresh container unpacks the archive,
-/// cargo sees a warm CARGO_HOME, build is faster, still returns 42. Run AFTER the
-/// cold test (which packed the archive).
+/// A fresh container can reuse the runner or the Cargo archive after the cold run.
 #[tokio::test]
 #[ignore = "live P6 cache WARM run; run AFTER the cold test; run with --features live -- --ignored"]
 async fn cache_warm_run_reuses_archive() {
