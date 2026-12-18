@@ -13,7 +13,7 @@ Python CLI locally. See the SDK's
 [known invocation limits](../modal-rust-sdk/README.md#known-invocation-limits)
 for concurrency, handler errors, payload sizes, and retry/cancellation behavior.
 
-This checkout also provides [`.map_stream()`](../../docs/reference.md#streaming-maps)
+The library also provides [`.map_stream()`](../../docs/reference.md#streaming-maps)
 with the `client` feature. Set a limit on independent calls and choose input
 or completion order. Each result carries its input index, including failures.
 Use `.map()` to submit one batch and collect the full vector.
@@ -25,7 +25,7 @@ pre-releases by default:
 
 ```toml
 [dependencies]
-modal-rust = "0.1.0-alpha.4"
+modal-rust = "0.1.0-alpha.5"
 ```
 
 ## The CLI
@@ -35,7 +35,7 @@ The `modal-rust` **binary** (`run` / `deploy` / `call`) ships in a separate crat
 does **not** work (this crate is the library; same split as `wasmtime` / `wasmtime-cli`):
 
 ```bash
-cargo install modal-rust-cli --version 0.1.0-alpha.4
+cargo install modal-rust-cli --version 0.1.0-alpha.5
 ```
 
 Full documentation: <https://github.com/nicolaslara/modal-rust>

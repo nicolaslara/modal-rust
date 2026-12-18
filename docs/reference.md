@@ -26,7 +26,7 @@ A file only changes how the CLI reads the input.
 
 ## Function payloads
 
-In this checkout the client measures each encoded argument tuple, including
+The client measures each encoded argument tuple, including
 the entrypoint and JSON string. It sends a blob ID when the tuple exceeds
 the function's inline limit. Exactly at the limit the bytes stay inline.
 
@@ -130,8 +130,7 @@ for your own binaries and tests.
 
 The [fan-out driver](../examples/fan-out-map#streaming-results) checks each
 reading against its original document. Use `.map_stream(inputs, limit, order)?`
-on a function or typed call. This requires the `client` feature in the current
-checkout. The published 0.1.0-alpha.4 release has the batch method only.
+on a function or typed call. This requires the `client` feature.
 
 Call `.next().await` to pull the next `(index, result)`. The index starts at
 zero. Each `Result` belongs to one input. You can log an error and keep
@@ -234,7 +233,7 @@ The [runner](../crates/modal-rust-runtime/src/lib.rs) looks up a registered
 function pointer and returns one JSON envelope per request. Use `eprintln!`
 for diagnostics. Standard output belongs to the protocol.
 
-On Unix, including Modal containers, this checkout's runner saves the reply
+On Unix, including Modal containers, the runner saves the reply
 pipe before invoking handlers. It redirects standard output from handlers
 and their subprocesses to standard error. Keep startup logs on standard
 error in [custom runners](../examples/own-runner-bin), including output
