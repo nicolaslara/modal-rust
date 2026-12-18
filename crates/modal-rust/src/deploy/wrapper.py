@@ -146,7 +146,7 @@ def _exchange(entrypoint, input_json):
 def _make_web_handler(entrypoint):
     # Web endpoints §4: the PER-ENDPOINT HTTP adapter FACTORY. Modal's FUNCTION
     # webhook introspects the implementation callable's signature, so the deploy
-    # bake GENERATES one module-level `web_<sanitized> = _make_web_handler("<ep>")`
+    # bake GENERATES one module-level `web_<encoded> = _make_web_handler("<ep>")`
     # line per endpoint entrypoint after this static source. FastAPI is imported
     # LOCALLY (in-image only for endpoint deploys): a non-endpoint deploy never
     # calls this factory, so its import stays byte-identical off-path.
@@ -178,7 +178,7 @@ def _make_web_server_handler(port, entrypoint):
     # port and then forward all traffic. We Popen the prebuilt /app/modal_runner in
     # `--web-server --port <port>` mode (the runner blocks, serving forever) and return.
     # The deploy bake GENERATES one module-level
-    # `web_server_<sanitized> = _make_web_server_handler(<port>, "<ep>")` line per
+    # `server_<encoded> = _make_web_server_handler(<port>, "<ep>")` line per
     # web-server entrypoint after the static source. NO fastapi (a raw port proxy, unlike
     # the FUNCTION endpoints which need an ASGI adapter).
     def _serve_web_server():

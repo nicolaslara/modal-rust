@@ -160,7 +160,9 @@ impl Embedder {
 [`web-endpoint`](examples/web-endpoint/src/lib.rs) imports `modal_rust::endpoint`
 and Serde's `Serialize` and `Deserialize`. The local test calls the handler.
 After deployment, send requests to its web address. Use
-`requires_proxy_auth = true` to require Modal proxy credentials.
+`requires_proxy_auth = true` to require Modal proxy credentials. A manifest can
+use [distinct names](examples/web-endpoint#entrypoint-names) such as `api-v1`,
+`api.v1` and `api_v1` in the same deployment.
 
 ```bash
 cargo test -p web-endpoint --test local

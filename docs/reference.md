@@ -213,6 +213,12 @@ error. Interactive execution and filesystem access are outside this API.
 - [`#[web_server]`](../examples/burn-lm-bench) runs a server on the declared
   port. The server owns routing and streaming. The URL is available on deploy.
 
+When deploying [web endpoints or servers](../examples/web-endpoint#entrypoint-names),
+use a nonempty entrypoint name with ASCII letters, digits, dots, underscores
+or hyphens. The client checks names before building the image. Punctuation
+matters. For example, `api-v1`, `api.v1` and `api_v1` select different
+handlers. Redeploy affected apps to regenerate the adapters.
+
 ## Execution model
 
 The [Rust client](../crates/modal-rust-sdk) sends the entrypoint and serialized

@@ -146,20 +146,23 @@ impl Boundary {
             }
             SourceDelivery::DeployContext => {
                 // Supplied manifests and manual registrations bypass the macro checks.
-                for ep in entrypoints
-                    .iter()
-                    .filter(|ep| ep.options.schedule.is_some())
-                {
-                    if ep.options.webhook_method.is_some() || ep.options.web_server_port.is_some() {
+                for ep in entrypoints {
+                    let scheduled = ep.options.schedule.is_some();
+                    let web =
+                        ep.options.webhook_method.is_some() || ep.options.web_server_port.is_some();
+                    if scheduled && web {
                         return Err(Error::config(format!(
                             "cannot schedule web entrypoint {:?}",
                             ep.name
                         )));
                     }
-                    // A scheduled name is also an argument to the image's input check.
-                    if crate::remote::sanitize_object_tag(&ep.name) != ep.name {
+                    // Adapter names enter generated Python and scheduled names also
+                    // enter the image's input check. Require an unchanged object tag.
+                    if (scheduled || web) && crate::remote::sanitize_object_tag(&ep.name) != ep.name
+                    {
+                        let kind = if scheduled { "scheduled" } else { "web" };
                         return Err(Error::config(format!(
-                            "scheduled entrypoint {:?} requires a nonempty name using ASCII letters, digits, dots, underscores or hyphens", ep.name
+                            "{kind} entrypoint {:?} requires a nonempty name using ASCII letters, digits, dots, underscores or hyphens", ep.name
                         )));
                     }
                 }
@@ -177,11 +180,11 @@ struct DeployGates<'a> {
     /// ANY deployed entrypoint opted into `enable_memory_snapshot` (§9).
     bake_snapshot_prime: bool,
     /// Web endpoints §4: every deployed entrypoint that declared `webhook_method`
-    /// gets a generated `web_<sanitized>` adapter line in the baked wrapper (the
+    /// gets a generated `web_<encoded>` adapter line in the baked wrapper (the
     /// endpoint function's `implementation_name`). Empty ⇒ the plain static wrapper.
     endpoint_entrypoints: Vec<&'a str>,
     /// Web server §5: every deployed `#[web_server]` entrypoint as `(name, port)` gets a
-    /// generated `web_server_<sanitized> = _make_web_server_handler(<port>, "<name>")`
+    /// generated `server_<encoded> = _make_web_server_handler(<port>, "<name>")`
     /// launcher line in the baked wrapper. Empty ⇒ the plain static wrapper.
     web_server_entrypoints: Vec<(&'a str, u16)>,
 }
@@ -531,9 +534,9 @@ fn build_function_spec(
             // Web and scheduled calls arrive without the Rust client's dispatch
             // arguments. Bind the entrypoint in the callable and keep its object tag.
             let callable = if is_web_server {
-                crate::remote::web_server_attr(&ep.name)
+                crate::deploy::web_server_attr(&ep.name)
             } else if webhook.is_some() {
-                crate::remote::web_endpoint_attr(&ep.name)
+                crate::deploy::web_endpoint_attr(&ep.name)
             } else if schedule.is_some() {
                 crate::deploy::scheduled_attr(&ep.name)
             } else {
@@ -1440,9 +1443,9 @@ mod tests {
     #[test]
     fn deploy_top_layer_appends_web_adapter_lines_per_endpoint() {
         // Web endpoints §4: each endpoint entrypoint gets a GENERATED module-level
-        // `web_<sanitized> = _make_web_handler("<entrypoint>")` line appended after
+        // `web_<encoded> = _make_web_handler("<entrypoint>")` line appended after
         // the static wrapper source — the FILE-mode `implementation_name` target
-        // (`web_<sanitized>`, matching `remote::web_endpoint_attr`).
+        // (`web_<encoded>`, matching `deploy::web_endpoint_attr`).
         let spec = build_deploy_top_layer_spec(
             "im-layer1",
             "mo-deploy-src",
@@ -1464,9 +1467,92 @@ mod tests {
             "per-endpoint adapter line must be generated, got tail: {:?}",
             &src[crate::deploy::DEPLOY_WRAPPER_SRC.len()..]
         );
-        // The attr is sanitized to a Python identifier (dots/dashes -> `_`) while the
-        // handler arg keeps the RAW entrypoint name (the dispatch key).
-        assert!(src.contains("\nweb_my_fn_v2 = _make_web_handler(\"my-fn.v2\")\n"));
+        // The handler argument keeps its punctuation for Rust dispatch.
+        assert!(src.contains("\nweb_my_hfn_dv2 = _make_web_handler(\"my-fn.v2\")\n"));
+    }
+
+    #[test]
+    fn deploy_web_adapters_route_each_object_tag_to_its_own_handler() {
+        let entries = [
+            ("api-v1", None),
+            ("api.v1", None),
+            ("api_v1", None),
+            ("server_x", None),
+            ("x", Some(8080)),
+            ("run-v1", Some(8081)),
+            ("run.v1", Some(8082)),
+            ("run_v1", Some(8083)),
+        ]
+        .map(|(name, port)| Entrypoint {
+            name: name.into(),
+            options: FunctionOptions {
+                webhook_method: port.is_none().then(|| "POST".into()),
+                web_server_port: port,
+                ..Default::default()
+            },
+            timeout_secs: 300,
+        });
+        DEPLOY_BOUNDARY.plan(&entries).unwrap();
+        let layer = build_deploy_top_layer_spec(
+            "im-1",
+            "mo-src",
+            "example",
+            &deploy_gates(&entries),
+            false,
+        );
+        let resources = AttachedResources {
+            client_mount_id: "mo-client".into(),
+            source_mount_id: "mo-src".into(),
+            cache_vol_id: None,
+            secret_ids: vec![],
+            user_volume_mounts: vec![],
+        };
+        // Resolve the generated Python assignments by their actual function specs.
+        // Stub the HTTP framework and runner so no server starts.
+        let mut python = std::process::Command::new("python3");
+        python
+            .env("MODAL_RUST_SNAPSHOT_PRIME", "0")
+            .env("MODAL_RUST_SERVE", "1")
+            .args([
+                "-I",
+                "-c",
+                r#"
+import asyncio, json, sys, types
+sys.modules["fastapi"] = types.SimpleNamespace(Request=object, Response=object)
+scope = {}
+exec(sys.argv[1], scope)
+scope["_dispatch"] = lambda tag, body: json.dumps({"ok": True, "value": tag})
+async def body():
+    return b"{}"
+launches = []
+scope["subprocess"] = types.SimpleNamespace(Popen=lambda cmd, **kw: launches.append(cmd))
+for tag, attr, port in zip(sys.argv[2::3], sys.argv[3::3], sys.argv[4::3]):
+    fn = scope[attr]
+    if port:
+        fn()
+        assert launches.pop()[1:] == ["--web-server", "--port", port, "--entrypoint", tag]
+    else:
+        actual = asyncio.run(fn(types.SimpleNamespace(body=body)))
+        assert actual == tag, (tag, attr, actual)
+"#,
+            ])
+            .arg(&layer.wrapper_modules[0].1);
+        for ep in &entries {
+            let spec = build_function_spec(&DEPLOY_BOUNDARY, ep, "im-2", &resources).unwrap();
+            assert_eq!(spec.object_tag(), ep.name);
+            python.arg(&ep.name).arg(spec.function_name).arg(
+                ep.options
+                    .web_server_port
+                    .map(|p| p.to_string())
+                    .unwrap_or_default(),
+            );
+        }
+        let output = python.output().expect("run python3");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     fn timer(name: &str) -> Entrypoint {
@@ -1636,7 +1722,7 @@ for name, attr in zip(sys.argv[2::2], sys.argv[3::2]):
     fn deploy_endpoint_sets_webhook_and_per_endpoint_adapter_callable() {
         // An `#[endpoint(method = "POST")]` entrypoint on the DEPLOY boundary: the
         // webhook spec rides the FunctionSpec AND the FILE-mode callable becomes the
-        // PER-ENDPOINT adapter `web_<sanitized_tag>` (the baked deploy wrapper's
+        // PER-ENDPOINT adapter `web_<encoded>` (the baked deploy wrapper's
         // generated attr), while the object TAG stays the entrypoint name — so the
         // typed FunctionGet-by-tag path resolves the same function (D2 dual surface).
         let ep = Entrypoint {
@@ -1712,7 +1798,7 @@ for name, attr in zip(sys.argv[2::2], sys.argv[3::2]):
         // A `#[web_server(port = 3000, startup_timeout = 30)]` entrypoint on the DEPLOY
         // boundary: the webhook spec rides the FunctionSpec carrying `web_server_port`
         // (which the SDK maps to `WEBHOOK_TYPE_WEB_SERVER`) + the startup timeout, and the
-        // FILE-mode callable becomes the PER-ENTRYPOINT launcher `web_server_<tag>` while
+        // FILE-mode callable becomes the PER-ENTRYPOINT launcher `server_<encoded>` while
         // the object TAG stays the entrypoint name. NO HTTP method (a raw port proxy).
         let ep = Entrypoint {
             name: "serve".to_string(),
@@ -1752,7 +1838,7 @@ for name, attr in zip(sys.argv[2::2], sys.argv[3::2]):
         );
         // implementation callable = the per-entrypoint launcher; TAG = the entrypoint.
         assert_eq!(spec.module_name, DEPLOY_WRAPPER_MODULE);
-        assert_eq!(spec.function_name, "web_server_serve");
+        assert_eq!(spec.function_name, "server_serve");
         assert_eq!(
             spec.object_tag(),
             "serve",

@@ -20,7 +20,7 @@
 //! project exactly the request sequence `deploy` / `.remote()` WOULD send, so we read
 //! the webhook off those manifests. No live Modal, no credentials.
 
-use modal_rust::{App, DeployConfig, Manifest, PlannedRequest, RemoteConfig};
+use modal_rust::{App, DeployConfig, FunctionOptions, Manifest, PlannedRequest, RemoteConfig};
 // Bring the generated `SummarizeCall` trait into scope AND force the example lib (with
 // its `#[endpoint]` inventory submission) to be linked into this test binary — an
 // integration test only links a dependency rlib when it references a symbol from it.
@@ -71,9 +71,19 @@ fn deploy_cfg() -> DeployConfig {
     }
 }
 
-/// The `webhook_method` of EVERY FunctionCreate in a manifest's request sequence
-/// (`FunctionCreate` does not carry the dotted entrypoint name — `function` is the
-/// object tag — so we collect the field across all of them).
+fn object_tags(manifest: &Manifest) -> Vec<&str> {
+    let mut tags: Vec<_> = manifest
+        .requests
+        .iter()
+        .filter_map(|request| match request {
+            PlannedRequest::FunctionCreate { function, .. } => Some(function.as_str()),
+            _ => None,
+        })
+        .collect();
+    tags.sort_unstable();
+    tags
+}
+
 fn webhook_methods(manifest: &Manifest) -> Vec<Option<String>> {
     manifest
         .requests
@@ -108,18 +118,7 @@ fn webhook_method_rides_into_deploy_function_create() {
         "the DEPLOY render shows the webhook method"
     );
 
-    // The object TAG stays the entrypoint name ("summarize") — `modal-rust call`
-    // and the typed `.remote()` path resolve the SAME function the URL fronts; the
-    // per-endpoint web adapter swap rides `implementation_name`, not the tag.
-    let tags: Vec<String> = manifest
-        .requests
-        .iter()
-        .filter_map(|r| match r {
-            PlannedRequest::FunctionCreate { function, .. } => Some(function.clone()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(tags, vec!["summarize"], "object TAG stays the entrypoint");
+    assert_eq!(object_tags(&manifest), ["summarize"]);
 }
 
 #[test]
@@ -145,4 +144,48 @@ fn run_manifest_suppresses_the_webhook() {
         manifest.render().contains("webhook_method=None"),
         "the RUN render shows the webhook off"
     );
+}
+
+fn endpoint_options() -> FunctionOptions {
+    FunctionOptions {
+        webhook_method: Some("POST".into()),
+        ..Default::default()
+    }
+}
+
+fn server_options() -> FunctionOptions {
+    FunctionOptions {
+        web_server_port: Some(8080),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn web_names_keep_distinct_tags_in_a_supplied_manifest() {
+    let app = App::from_manifest([
+        ("api-v1".into(), endpoint_options()),
+        ("api.v1".into(), endpoint_options()),
+        ("api_v1".into(), endpoint_options()),
+        ("server_x".into(), endpoint_options()),
+        ("x".into(), server_options()),
+    ]);
+    let manifest = app.dump_deploy_manifest(&deploy_cfg()).unwrap();
+    assert_eq!(
+        object_tags(&manifest),
+        ["api-v1", "api.v1", "api_v1", "server_x", "x"]
+    );
+}
+
+#[test]
+fn deploy_rejects_empty_or_invalid_web_names_in_a_supplied_manifest() {
+    for name in ["", "bad name", "bad/name", "bad\"name", "bad\nname", "démo"] {
+        for options in [endpoint_options(), server_options()] {
+            let app = App::from_manifest([(name.to_owned(), options)]);
+            let err = app.dump_deploy_manifest(&deploy_cfg()).unwrap_err();
+            assert!(
+                matches!(err, modal_rust::Error::Config(ref msg) if msg.contains("web entrypoint")),
+                "{err}"
+            );
+        }
+    }
 }
