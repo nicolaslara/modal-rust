@@ -531,9 +531,10 @@ impl ModalClient {
     /// Mirrors Python `_map_invocation` (parallel_map.py:361): a `FunctionMap`
     /// (`function_call_type = MAP`) opens the call EMPTY, then `FunctionPutInputs`
     /// enqueues the inputs each carrying its `idx`, then `FunctionGetOutputs` is
-    /// polled and outputs are reordered by `item.idx`. This is the synchronous
-    /// fail-fast collect form (`return_exceptions = false`): the first remote
-    /// failure surfaces immediately.
+    /// polled and outputs are reordered by `item.idx`. When the server delegates
+    /// retries, each input has its own backoff timer. Other inputs can complete
+    /// during that wait. All attempts share `deadline`. The first terminal
+    /// failure ends the map (`return_exceptions = false`).
     pub async fn map_cbor<A, K, R>(
         &mut self,
         function_id: &str,
@@ -549,8 +550,11 @@ impl ModalClient {
             return Ok(Vec::new());
         }
         let started = tokio::time::Instant::now();
-        let (call_id, results) =
-            bounded(deadline, self.map_inner(function_id, inputs, deadline)).await?;
+        let (call_id, results) = bounded(
+            deadline,
+            self.map_inner(function_id, inputs, started, deadline),
+        )
+        .await?;
 
         // Match Python's final zero-wait acknowledgement. Cleanup must not
         // discard decoded results or keep the caller past its wait budget.
@@ -573,6 +577,7 @@ impl ModalClient {
         &mut self,
         function_id: &str,
         inputs: &[(A, K)],
+        started: tokio::time::Instant,
         deadline: Duration,
     ) -> Result<(String, Vec<R>)>
     where
@@ -592,7 +597,6 @@ impl ModalClient {
         // ordinal). Same long-poll loop / cursor / retry as `poll_outputs_indexed`,
         // but unfiltered and batched (max_values = N), fail-fast on any failure.
         let mut got: std::collections::BTreeMap<i32, R> = std::collections::BTreeMap::new();
-        let started = std::time::Instant::now();
         let mut last_entry_id = LAST_ENTRY_ID_INITIAL.to_string();
         while got.len() < n {
             if started.elapsed() > deadline {
@@ -602,16 +606,30 @@ impl ModalClient {
                     deadline.as_secs()
                 )));
             }
-            // Same long-poll window + cursor advance + transient retry as
-            // `poll_outputs_indexed`, but batched (max_values = N) and unfiltered.
-            let resp = self
-                .poll_one_output(
-                    &function_call_id,
-                    &mut last_entry_id,
-                    OutputPoll::Map(n as i32),
-                    &retries.waiting_tokens(),
-                )
-                .await?;
+            retries.send_due(self, started, deadline).await?;
+            let tokens = retries.waiting_tokens();
+            let poll = self.poll_one_output(
+                &function_call_id,
+                &mut last_entry_id,
+                OutputPoll::Map(n as i32),
+                &tokens,
+            );
+            let resp = match retries.next_retry_at() {
+                None => poll.await?,
+                Some(at) if tokens.is_empty() => {
+                    // Every unfinished input is waiting for its retry.
+                    tokio::time::sleep_until(at).await;
+                    continue;
+                }
+                Some(at) => {
+                    // Poll other inputs during backoff. A map read never clears
+                    // outputs and advances the cursor only on a complete reply.
+                    match tokio::time::timeout_at(at, poll).await {
+                        Ok(response) => response?,
+                        Err(_) => continue,
+                    }
+                }
+            };
 
             for item in resp.outputs {
                 let data_format =
@@ -640,7 +658,6 @@ impl ModalClient {
                     .await?;
                 got.insert(item.idx, inv.decode_cbor()?);
             }
-            retries.send_pending(self, started, deadline).await?;
         }
 
         // Step 5 — reassemble in input order (idx 0..N).

@@ -103,8 +103,11 @@ Redeploy existing functions to pick up the adapter change.
 
 The client retries [single inputs](../crates/modal-rust-sdk/src/ops/input_retry.rs)
 and [mapped inputs](../crates/modal-rust-sdk/src/ops/map_retry.rs) only when
-Modal delegates synchronous retries. Each mapped input has its own budget.
-The [offline example](../examples/retries) checks recovery and exhaustion.
+Modal delegates synchronous retries. Each mapped input has its own retry
+budget and timer. While one input waits, the client keeps polling the others.
+[Backoffs can overlap](../crates/modal-rust-sdk/tests/mock_input_retry.rs)
+even when failures arrive on separate pages. All waits count toward the map
+deadline. The [offline example](../examples/retries) checks recovery and exhaustion.
 Local calls run once. Web endpoints keep their HTTP error responses.
 
 Make side effects safe to repeat. A lost enqueue response can cause a
