@@ -97,6 +97,8 @@ The client keeps collecting other results during each wait.
 - **Size your inputs.** This checkout [uploads large arguments and downloads
   blob results](docs/reference.md#function-payloads). Payloads must fit in
   memory. The published 0.1.0-alpha.4 client requires inline payloads.
+- **Check existing Dict keys.** If you wrote keys of 65,536 bytes or more
+  with an older Rust client, [copy them before upgrading](examples/dict-kv#upgrading-large-keys).
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
 - **Cancel explicitly.** A wait timeout leaves a [background job](examples/background-jobs) running.

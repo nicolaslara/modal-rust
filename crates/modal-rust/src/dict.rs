@@ -9,6 +9,9 @@
 //! - **Keys are `&str` in v0**, encoded as byte-exact CPython protocol-4 pickle
 //!   so Rust-written keys are loadable from Python and vice versa (the server
 //!   matches Dict keys by byte-equality on the serialized key).
+//!   Rust writers that always used a pickle frame stored keys of 65,536
+//!   UTF-8 bytes or more under a different encoding. Copy those entries
+//!   with [`Dict::get_raw`] and [`Dict::put_if_absent_raw`] before switching readers.
 //! - **Values are per-call generic** (`d.get::<i64>("k")`) — Modal dicts are
 //!   heterogeneous, like Python. Values round-trip with Python for *plain data*
 //!   (str/int/float/bool/bytes/lists/dicts/structs-as-dicts); a Python-pickled

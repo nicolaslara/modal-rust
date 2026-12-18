@@ -70,3 +70,30 @@ Rust fails with a typed codec error — never a panic, never a silent `None`.
 
 Use `keys()` or `values()` to avoid fetching the other field. Entries expire
 after 7 days of inactivity. `len()` is expensive and caps at 100,000.
+
+## Upgrading large keys
+
+Modal compares the serialized bytes of each key. Python omits the pickle
+frame for strings of 65,536 UTF-8 bytes or more, including a string of
+32,768 `é` characters. Rust now matches Python. Shorter keys and value
+encoding are unchanged.
+
+If an older Rust client wrote large keys with a frame, typed lookups can
+return `None` even though `keys()` lists the string. The old entries remain
+under their original bytes. To migrate them safely, pause writers and
+use the [tested copy procedure](tests/mock_dict.rs).
+
+1. Collect the distinct large strings from `keys()`. Reconstruct the old
+   bytes for each one and read its value with `get_raw`. Skip entries that
+   return `None` under the old encoding.
+2. Copy the original value bytes to the Python key with `put_if_absent_raw`.
+   If that returns `false`, the destination already exists. Compare both
+   values and resolve any conflict before removing either entry.
+3. Verify typed reads. Retire the older clients before removing the old
+   entries with `pop_raw`. Resume writes with the updated clients.
+
+Run the example from the repository root against an in-memory Dict.
+
+```bash
+cargo test -p example-dict-kv --test mock_dict copy_a_large_legacy_key_without_overwriting_python_data
+```

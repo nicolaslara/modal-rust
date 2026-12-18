@@ -62,3 +62,37 @@ fn the_function_is_registered_in_the_inventory() {
         "record_scores must be a registered entrypoint"
     );
 }
+
+#[tokio::test]
+async fn copy_a_large_legacy_key_without_overwriting_python_data() {
+    use modal_rust::sdk::pickle::{encode_str_key, encode_value};
+
+    let mock = MockModal::start().await.unwrap();
+    let scores = Dict::from_name_at(SCORES_DICT, mock.url()).await.unwrap();
+    let key = "é".repeat(32_768);
+    let canonical = encode_str_key(&key);
+
+    // Reconstruct the legacy FRAME between the protocol header and body.
+    let body = &canonical[2..];
+    let mut legacy = vec![0x80, 4, 0x95];
+    legacy.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    legacy.extend_from_slice(body);
+    scores
+        .put_raw(&legacy, &encode_value(&7_i64).unwrap())
+        .await
+        .unwrap();
+
+    let mut keys = scores.keys().await.unwrap();
+    assert_eq!(keys.next().await.unwrap().unwrap(), key);
+    assert_eq!(keys.next().await.unwrap(), None);
+    assert_eq!(scores.get::<i64>(&key).await.unwrap(), None);
+    let value = scores.get_raw(&legacy).await.unwrap().unwrap();
+    assert!(scores.put_if_absent_raw(&canonical, &value).await.unwrap());
+    assert_eq!(scores.get::<i64>(&key).await.unwrap(), Some(7));
+    assert_eq!(scores.get_raw(&legacy).await.unwrap(), Some(value.clone()));
+
+    // A retry must preserve any value already written under the canonical key.
+    scores.put(&key, &9_i64).await.unwrap();
+    assert!(!scores.put_if_absent_raw(&canonical, &value).await.unwrap());
+    assert_eq!(scores.get::<i64>(&key).await.unwrap(), Some(9));
+}
