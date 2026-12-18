@@ -174,6 +174,9 @@ Use `lookup` to require an existing one. Host-side access requires the
   `len` and `clear_partition` affect the selected partition. `total_len` counts
   all partitions. **An unscoped `clear` removes every partition's items.**
   On a named partition, `clear` only removes items from that partition.
+  [Batch reads](../examples/queue-pipeline#reading-several-items-at-once) can
+  return a full 64 MiB partition. `get_many` and `get_raw` remove items
+  before the client decodes them. Request fewer items to limit memory use.
 
 ## Sandboxes
 

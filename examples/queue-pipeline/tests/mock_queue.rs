@@ -76,6 +76,21 @@ async fn queue_is_fifo_and_drain_of_empty_is_zero() {
     );
 }
 
+#[tokio::test]
+async fn read_large_inputs_in_one_batch() {
+    let mock = MockModal::start().await.unwrap();
+    let queue = Queue::from_name_at("batch-inputs", mock.url())
+        .await
+        .unwrap();
+    let inputs = queue.partition("logs").unwrap();
+    let expected = ["a", "b", "c", "d", "e"].map(|prefix| prefix.repeat(900 * 1024));
+    for chunk in &expected {
+        inputs.put(chunk).await.unwrap();
+    }
+    let logs: Vec<String> = inputs.get_many(5, Some(Duration::ZERO)).await.unwrap();
+    assert!(logs == expected);
+}
+
 #[test]
 fn the_function_is_registered_in_the_inventory() {
     // The #[modal_rust::function] registration the live `.remote()` path rides.

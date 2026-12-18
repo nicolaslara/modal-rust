@@ -204,6 +204,9 @@ impl Queue {
     /// the same timeout convention as [`get`](Queue::get) governs waiting for
     /// the FIRST item; once anything is available the server returns whatever
     /// batch it has (≤ `n`) without waiting for more. Timeout ⇒ `Ok(vec![])`.
+    ///
+    /// The batch is removed before decoding. Choose `n` to fit the serialized
+    /// batch and decoded values in memory. A partition can hold up to 64 MiB.
     pub async fn get_many<V: DeserializeOwned>(
         &self,
         n: u32,
