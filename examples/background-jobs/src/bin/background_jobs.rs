@@ -8,7 +8,7 @@
 //!   network. This is the result the background job converges to.
 //! - LIVE (`RUN_REMOTE=1` + Modal credentials): `app.function("run_job").spawn(job)`
 //!   enqueues the work and returns a HANDLE immediately (fire-and-forget); you do other
-//!   work, then `handle.get(Some(timeout))` polls that handle for the result later.
+//!   work, then `handle.get(None)` polls that handle for the result later.
 //!
 //! `.spawn()` is the contrast with `.remote()`: `.remote()` blocks until the result is
 //! ready, `.spawn()` returns at once and you collect the result on your own schedule.
@@ -18,8 +18,6 @@
 //! Because the job input is one of your own structs (`Job`), the call site names the
 //! entrypoint and hands it that struct directly — the same string-keyed
 //! `app.function("run_job")` handle drives both shapes.
-
-use std::time::Duration;
 
 use example_background_jobs::{Job, JobResult};
 use modal_rust::App;
@@ -99,10 +97,8 @@ async fn run_live_spawn(job: Job, expected: &JobResult) -> Result<(), Box<dyn st
 
     // … in a real app you would go do other work here while the job runs …
 
-    // `.get(Some(timeout))` polls the handle for the background result, waiting at most
-    // `timeout` (covering the cold in-body `cargo build` the spawned input pays on first
-    // run). The result decodes to your own `JobResult` struct.
-    let result: JobResult = handle.get(Some(Duration::from_secs(900))).await?;
+    // The job's 780-second timeout plus the 120-second startup buffer.
+    let result: JobResult = handle.get(None).await?;
     print_result("get:  ", &result);
     assert!(
         &result == expected,

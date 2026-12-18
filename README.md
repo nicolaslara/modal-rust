@@ -101,7 +101,9 @@ The client keeps collecting other results during each wait.
   with an older Rust client, [copy them before upgrading](examples/dict-kv#upgrading-large-keys).
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
   publishes the entire manifest. Web endpoints are public by default.
-- **Cancel explicitly.** A wait timeout leaves a [background job](examples/background-jobs) running.
+- **Cancel explicitly.** For [background jobs](examples/background-jobs#waiting-for-a-result),
+  `get(None)` waits up to the function timeout plus 120 seconds. Ending the
+  wait leaves the job running.
 - **Check the limitations** on [payloads and wait deadlines](crates/modal-rust-sdk/README.md#known-invocation-limits).
 - **Schedule zero-argument functions.** Deploying a [scheduled job](examples/scheduled-job)
   activates recurring, billable calls. Use `run` for a single invocation.

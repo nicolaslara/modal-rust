@@ -115,10 +115,12 @@ impl<'a> Function<'a> {
         In: serde::Serialize,
     {
         let input_json = serde_json::to_string(&input).map_err(Error::Encode)?;
-        let function_call_id = self.app.remote_spawn(&self.name, input_json).await?;
+        let (function_call_id, default_timeout) =
+            self.app.remote_spawn(&self.name, input_json).await?;
         Ok(FunctionCall {
             app: self.app,
             function_call_id,
+            default_timeout,
         })
     }
 
@@ -244,10 +246,12 @@ impl<'a> Function<'a> {
             .into_iter()
             .map(|i| serde_json::to_string(&i).map_err(Error::Encode))
             .collect::<Result<Vec<_>>>()?;
-        let function_call_id = self.app.remote_spawn_map(&self.name, inputs_json).await?;
+        let (function_call_id, default_timeout) =
+            self.app.remote_spawn_map(&self.name, inputs_json).await?;
         Ok(FunctionCall {
             app: self.app,
             function_call_id,
+            default_timeout,
         })
     }
 
@@ -286,6 +290,7 @@ impl<'a> Function<'a> {
 pub struct FunctionCall<'a> {
     app: &'a crate::App,
     function_call_id: String,
+    default_timeout: std::time::Duration,
 }
 
 // Manual `Debug` (not derived): the `&App` field is not `Debug` and printing the
@@ -574,9 +579,8 @@ impl FunctionCall<'_> {
     /// one input) and decode it with the SAME semantics as
     /// [`Function::local`]/[`Function::remote`].
     ///
-    /// `timeout` bounds the output poll. `None` uses the wrapper's container timeout
-    /// plus a buffer (covering the cold in-body `cargo build` the spawned input may
-    /// still be running).
+    /// Each `get(None)` waits up to the resolved function timeout plus 120 seconds.
+    /// `Some(duration)` replaces that budget for this wait only.
     ///
     /// # Errors
     /// - [`Error::NotConnected`] if the App was not connected.
@@ -591,7 +595,11 @@ impl FunctionCall<'_> {
     {
         let envelope = self
             .app
-            .remote_get(&self.function_call_id, 0, timeout)
+            .remote_get(
+                &self.function_call_id,
+                0,
+                timeout.unwrap_or(self.default_timeout),
+            )
             .await?;
         crate::remote::parse_envelope::<Out>(&envelope)
     }
@@ -603,5 +611,58 @@ impl FunctionCall<'_> {
         Out: serde::de::DeserializeOwned,
     {
         Err(Error::client_feature(".get()"))
+    }
+}
+
+#[cfg(all(test, feature = "client"))]
+mod tests {
+    use crate::{App, Error, FunctionOptions, RemoteConfig};
+    use modal_rust_testkit::prelude::*;
+    use std::path::Path;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn spawned_results_use_the_resolved_function_timeout() {
+        for (timeout_secs, expected_secs) in [(Some(3600), 3720), (Some(15), 135), (None, 1920)] {
+            let mock = MockModal::builder()
+                .on_function_get_outputs(|_| Ok(FunctionGetOutputsResponse::default()))
+                .start()
+                .await
+                .unwrap();
+            let config = RemoteConfig {
+                local_root: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/add"),
+                package: "example-add".into(),
+                use_cargo_scoping: false,
+                timeout_secs: 1800,
+                ..Default::default()
+            };
+            let app = App::connect_at_with_configs(
+                "spawn-timeout",
+                example_add::modal_registry(),
+                [(
+                    "add".to_string(),
+                    FunctionOptions {
+                        timeout_secs,
+                        ..Default::default()
+                    },
+                )],
+                mock.url(),
+                config,
+            )
+            .await
+            .unwrap();
+
+            let add = app.function("add");
+            let single = add.spawn(1).await.unwrap();
+            let batch = add.spawn_map([1, 2]).await.unwrap();
+
+            for call in [&single, &batch] {
+                assert_eq!(call.default_timeout, Duration::from_secs(expected_secs));
+                assert!(matches!(
+                    call.get::<String>(Some(Duration::ZERO)).await,
+                    Err(Error::Sdk(crate::sdk::Error::Deadline(_)))
+                ));
+            }
+        }
     }
 }

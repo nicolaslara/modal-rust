@@ -7,7 +7,7 @@
 //! ```text
 //! let handle = app.function("run_job").spawn(job).await?;  // returns at once — work runs in the background
 //! //  … other work here …
-//! let result: JobResult = handle.get(Some(timeout)).await?; // poll the handle for the result
+//! let result: JobResult = handle.get(None).await?; // poll the handle for the result
 //! ```
 //!
 //! `.get(timeout)` bounds how long to wait for the background result; `None` uses the
@@ -61,7 +61,7 @@ pub struct JobResult {
 ///
 /// The body is just glue: it forwards `rounds` to [`work::digest`] and labels the
 /// result with the job's label.
-#[function]
+#[function(timeout = 780)]
 pub fn run_job(job: Job) -> anyhow::Result<JobResult> {
     Ok(JobResult {
         label: job.label,
