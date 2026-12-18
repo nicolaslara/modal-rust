@@ -258,7 +258,9 @@ as a failed attempt. [Configured retries](../examples/retries) reuse the
 same input. Other runner error kinds travel as response data. The final
 handler error crosses Modal's exception channel, so keep messages and
 details free of secrets. At 2 MiB or more including the adapter tag, the
-adapter omits details and marks the message as shortened. An incomplete
+adapter keeps the first 1,024 characters of the message, appends an omission
+notice and clears the details and backtrace. The [adapter tests](../examples/retries/tests/handler_contract.rs)
+check the tagged size in UTF-8 bytes for both `run` and `deploy`. An incomplete
 exception payload surfaces as a client error.
 
 The CLI exits with 0 for a successful envelope and 1 for a failed envelope.
