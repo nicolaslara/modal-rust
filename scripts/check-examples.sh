@@ -232,6 +232,8 @@ run "secrets: named secret rides through inventory (cargo test)" 'test result: o
 # App::dry_run to assert the volume mount rides into the FunctionCreate manifest.
 run "volumes: mounted volume rides through inventory (cargo test)" 'test result: ok' \
   "cargo test -q -p example-volumes 2>&1"
+run "volumes: check the host upload command" 'upload <volume> <local-file> <remote-path>' \
+  "cargo run -q -p example-volumes --example upload -- --help"
 run "volumes: check the host download command" 'download <volume> <path>' \
   "cargo run -q -p example-volumes --example download -- --help"
 

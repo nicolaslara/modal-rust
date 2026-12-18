@@ -533,7 +533,10 @@ async fn put_block_bytes(url: &str, data: Vec<u8>) -> Result<Vec<u8>> {
                 let status = resp.status();
                 if status.is_success() {
                     let body = resp.bytes().await.map_err(|e| {
-                        Error::build(format!("block PUT response read failed: {e}"))
+                        Error::build(format!(
+                            "block PUT response read failed: {}",
+                            e.without_url()
+                        ))
                     })?;
                     return Ok(body.to_vec());
                 }
@@ -549,7 +552,7 @@ async fn put_block_bytes(url: &str, data: Vec<u8>) -> Result<Vec<u8>> {
             Err(e) => {
                 let retryable = e.is_timeout() || e.is_connect();
                 (
-                    Error::build(format!("block upload PUT failed: {e}")),
+                    Error::build(format!("block upload PUT failed: {}", e.without_url())),
                     retryable,
                 )
             }
@@ -574,6 +577,42 @@ async fn put_block_bytes(url: &str, data: Vec<u8>) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::proto::api::{ObjectCreationType, VolumeFsVersion};
+
+    #[tokio::test(start_paused = true)]
+    async fn signed_upload_url_is_absent_from_retries_and_returned_error() {
+        // Run just this test with captured stderr so the assertion covers the
+        // actual retry log. Port zero cannot be assigned to a listening socket.
+        const PROBE: &str = "VOLUME_UPLOAD_ERROR_PROBE";
+        if std::env::var_os(PROBE).is_some() {
+            let error = put_block_bytes(
+                "http://127.0.0.1:0/private-block?signature=synthetic-marker",
+                vec![1],
+            )
+            .await
+            .unwrap_err();
+            eprintln!("returned: {error}");
+            return;
+        }
+
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{log}");
+        assert!(log.contains("[retry] volume_block_put"), "{log}");
+        assert!(
+            log.contains("returned: build error: block upload PUT failed"),
+            "{log}"
+        );
+        assert!(!log.contains("synthetic-marker"), "{log}");
+        assert!(!log.contains("private-block"), "{log}");
+    }
 
     #[test]
     fn version_flag_maps_to_fs_version() {
