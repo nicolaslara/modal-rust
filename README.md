@@ -38,7 +38,7 @@ uses the local checkout of `modal-rust`. Serde derives the input type and
 
 ```toml
 [dependencies]
-modal-rust = "=0.1.0-alpha.4"
+modal-rust = "=0.1.0-alpha.5"
 serde = { version = "1", features = ["derive"] }
 anyhow = "1"
 ```
@@ -78,9 +78,8 @@ The default library supports authoring and `.local()`. Enable
 [`client`](docs/getting-started.md#call-from-another-rust-module) when your
 Rust code talks to Modal or inspects a dry run. The CLI already enables it.
 
-In this checkout, [one connected `App`](docs/reference.md#rust-calls)
-can submit work while another call waits for a result. The published
-0.1.0-alpha.4 serializes calls through one app.
+[One connected `App`](docs/reference.md#rust-calls)
+can submit work while another call waits for a result.
 
 [Mapped retries](docs/PARITY.md#retries-and-side-effects) wait independently.
 The client keeps collecting other results during each wait.
@@ -89,15 +88,15 @@ The client keeps collecting other results during each wait.
 
 - **Use separate containers for parallel execution.** Each adapter handles
   [one runner request at a time](docs/PARITY.md#concurrent-inputs).
-- **Rebuild and redeploy to isolate handler logs.** Use this checkout for
-  both the CLI and the app's Rust dependencies. The published 0.1.0-alpha.4
+- **Rebuild and redeploy to isolate handler logs.** Upgrade both the CLI
+  and the app's Rust dependencies to 0.1.0-alpha.5. The 0.1.0-alpha.4
   runner can mistake printed output for a [reply](docs/reference.md#execution-model).
 - **Make writes safe to repeat.** [Retries](examples/retries) can run the
   same input again after a handler returns `Err`. A lost reply can also cause a replay.
   Keep secrets out of [error messages and details](examples/retries#handler-errors).
-- **Size your inputs.** This checkout [uploads large arguments and downloads
+- **Size your inputs.** The client [uploads large arguments and downloads
   blob results](docs/reference.md#function-payloads). Payloads must fit in
-  memory. The published 0.1.0-alpha.4 client requires inline payloads.
+  memory.
 - **Check existing Dict keys.** If you wrote keys of 65,536 bytes or more
   with an older Rust client, [copy them before upgrading](examples/dict-kv#upgrading-large-keys).
 - **Review every entrypoint.** [Deploy](docs/getting-started.md#deploy-and-call)
@@ -210,7 +209,7 @@ pub fn summarize(text: String, max_sentences: usize) -> anyhow::Result<Summary> 
 | Build my first app | [Getting started](docs/getting-started.md) |
 | Configure resources, images or caching | [Command and configuration reference](docs/reference.md) |
 | [Upload](examples/volumes#upload-from-the-host) or download a Volume file, stream a Dict or partition a Queue | [Storage and credentials](docs/reference.md#storage-and-credentials) |
-| Handle results as they arrive, with a limit on active calls | [Streaming maps in this checkout](docs/reference.md#streaming-maps) |
+| Handle results as they arrive, with a limit on active calls | [Streaming maps](docs/reference.md#streaming-maps) |
 | Run an isolated command | [Sandbox example](examples/sandbox-command) and [lifetime and output limits](docs/reference.md#sandboxes) |
 | Read a Queue batch larger than 4 MiB | [Batch read example](examples/queue-pipeline#reading-several-items-at-once) |
 | Port a Python workload | [Python SDK comparison](docs/PARITY.md) and [shared test cases](examples/python-parity) |

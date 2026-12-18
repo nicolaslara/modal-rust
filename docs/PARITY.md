@@ -5,10 +5,9 @@ stateful handlers and web serving. Keep Python orchestration where you need
 multipart uploads or interactive Sandboxes.
 
 **Scope, 2026-12-15.** This compares the user-facing library and command-line
-interface in [this checkout](../crates/modal-rust) with the
+interface in [modal-rust 0.1.0-alpha.5](../crates/modal-rust) with the
 [Modal Python software development kit (SDK) 1.7.0](https://pypi.org/project/modal/1.7.0/).
-The published Rust release 0.1.0-alpha.4 predates the changes described
-here. Follow the examples in this checkout to test them. The Rust client
+The Rust client
 [identifies itself as 1.6.4](../crates/modal-rust-sdk/src/auth.rs).
 The scope includes source review and the checks below. The [low-level SDK inventory](../crates/modal-rust-sdk/README.md)
 lists implemented operations. A generated protocol method alone does not count.
@@ -46,7 +45,7 @@ do not establish either behavior.
 | `Function.from_name(...).remote(...)` | `App::call` or `modal-rust call` | Looks up a deployed Rust entrypoint. The adapter expects an entrypoint name and JSON input. Arbitrary Python functions have a different calling convention. |
 | `f.spawn(...)`, `call.get()` | `.spawn().await?`, `.get(None).await?` | Rust uses the [function timeout plus 120 seconds](../examples/background-jobs#waiting-for-a-result) for each wait. An explicit wait duration overrides both. Use `.cancel(false)` to request cancellation. The high-level handle cannot be reconstructed from a call ID. |
 | `f.map(...)` | `.map(inputs).await?` | Rust buffers all inputs, submits one batch and collects an ordered vector. A handler error after retries stops collection. |
-| `f.map(..., order_outputs=False, return_exceptions=True)` | [`.map_stream(inputs, limit, MapOrder::Completion)?`](reference.md#streaming-maps) | This checkout yields indexed results, including errors. `MapOrder::Input` preserves order. Each item runs as an independent call. Python uses one map call. |
+| `f.map(..., order_outputs=False, return_exceptions=True)` | [`.map_stream(inputs, limit, MapOrder::Completion)?`](reference.md#streaming-maps) | Rust yields indexed results, including errors. `MapOrder::Input` preserves order. Each item runs as an independent call. Python uses one map call. |
 | `f.starmap(...)` | `.starmap(inputs)` | Rust delegates to `map`. Each item must already be a complete input, such as `add::Input { a, b }`. There is no positional tuple expansion. |
 | `f.for_each(...)` | `.for_each(inputs).await?` | Rust collects and checks the results before discarding them. |
 | `f.spawn_map(...)` | `.spawn_map(inputs).await?` | [Python returns `None`](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/parallel_map.py#L1201-L1207). Rust returns a handle after submission. Its `get` polls index zero. The low-level `ModalClient::get_by_call_raw` accepts a call ID and index. |
@@ -83,11 +82,10 @@ The [overlap test](../examples/own-runner-bin/tests/overlap.py) pauses the
 first caller after writing its request. It checks both replies with a warm
 child, during a restart and after recovery. The [output isolation test](../examples/own-runner-bin/tests/stdout.py)
 checks that handler logs cannot shift replies between callers on Unix.
-Rebuild with this checkout's runtime and redeploy with its adapters to pick
+Rebuild with the 0.1.0-alpha.5 runtime and redeploy with its adapters to pick
 up both protections. See [runner output](reference.md#execution-model).
 
-The published Rust 0.1.0-alpha.4 client serializes calls on one `App`.
-In this checkout, [independent calls](../examples/ways-to-call#concurrent-calls)
+[Independent calls](../examples/ways-to-call#concurrent-calls)
 on one [`App`](../crates/modal-rust/src/app.rs) can overlap. A pending `get`
 leaves the client free to submit a new `spawn`. Function setup and publication
 remain serialized. This does not change how a container handles inputs.
@@ -134,11 +132,10 @@ The period adapter is covered offline.
 
 ### Function payloads
 
-This checkout follows [Python's input size check](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_utils/function_utils.py#L612-L624)
+Rust follows [Python's input size check](https://github.com/modal-labs/modal-client/blob/py/v1.7.0/py/modal/_utils/function_utils.py#L612-L624)
 for synchronous and asynchronous calls, including each map input. Both
 clients download blob-backed results. Rust buffers the bytes and supports
-single-part uploads. The published 0.1.0-alpha.4 release only supports
-inline function payloads. See [limits and defaults](reference.md#function-payloads)
+single-part uploads. See [limits and defaults](reference.md#function-payloads)
 and the [public client tests](../crates/modal-rust-sdk/tests/mock_blob_payloads.rs).
 
 Rust uses the control plane for invocation and lacks

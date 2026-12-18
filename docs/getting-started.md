@@ -4,7 +4,7 @@ Build a library that adds two integers. First test it on your machine, then
 run the same function on Modal. The final step creates a persistent deployment.
 
 You need [Rust and Cargo](https://rustup.rs/). This guide uses Rust 1.100.0 and
-`modal-rust` 0.1.0-alpha.4. You can finish the local test without a Modal account.
+`modal-rust` 0.1.0-alpha.5. You can finish the local test without a Modal account.
 Cargo needs network access to download dependencies on a fresh machine.
 
 ## Create the library
@@ -20,7 +20,7 @@ Replace the empty `[dependencies]` section of `Cargo.toml` with this one.
 
 ```toml
 [dependencies]
-modal-rust = "=0.1.0-alpha.4"
+modal-rust = "=0.1.0-alpha.5"
 serde = { version = "1", features = ["derive"] }
 anyhow = "1"
 ```
@@ -61,7 +61,7 @@ Install the command-line interface (CLI) from the separate
 [`modal-rust-cli` crate](https://crates.io/crates/modal-rust-cli).
 
 ```bash
-cargo install modal-rust-cli --version 0.1.0-alpha.4 --locked
+cargo install modal-rust-cli --version 0.1.0-alpha.5 --locked
 ```
 
 Use an existing `~/.modal.toml` profile or set both `MODAL_TOKEN_ID` and
@@ -123,7 +123,7 @@ under `[dependencies]` for a library or binary. If only tests use it, keep
 the original dependency and add this line under `[dev-dependencies]`.
 
 ```toml
-modal-rust = { version = "=0.1.0-alpha.4", features = ["client"] }
+modal-rust = { version = "=0.1.0-alpha.5", features = ["client"] }
 ```
 
 For example, save this as `tests/remote.rs`. The test is opt-in because it
